@@ -34,6 +34,11 @@ internal class Editor(
     var help by mutableStateOf<String?>(null)
     var code by mutableStateOf<CodeSupport?>(null)
     var prompt by mutableStateOf<Prompt?>(initial.error?.let { Prompt.Message(it) })
+    val replacement = TextFieldState()
+    val lineNumber = TextFieldState()
+    var replacing by mutableStateOf(false)
+    var jumping by mutableStateOf(false)
+    private var found = -1L
     var search by mutableStateOf(false)
     val searchField = TextFieldState()
     private val query get() = searchField.text.toString()
@@ -156,7 +161,81 @@ internal class Editor(
             Action.Settings -> prompt = Prompt.Settings
             Action.Larger -> temporarySize = minOf(MAX_SIZE, zoom + 1)
             Action.Smaller -> temporarySize = maxOf(MIN_SIZE, zoom - 1)
-            Action.Find -> { search = true; focus++ }
+            Action.Find -> searchMode()
+        }
+    }
+
+    fun searchMode(replace: Boolean = false, line: Boolean = false) {
+        searchJob?.cancel()
+        replacing = replace
+        jumping = line
+        search = true
+        result = ""
+        focus++
+    }
+
+    fun jump() {
+        val n = lineNumber.text.toString().toLongOrNull()
+        if (n == null || n < 1) { result = "请输入正整数"; return }
+        val snapshot = doc.file
+        searchJob?.cancel()
+        result = "定位中…"
+        searchJob = scope.launch {
+            try {
+                val pos = withContext(Dispatchers.IO) { snapshot.offsetOfLine(n) { ensureActive() } }
+                if (snapshot !== doc.file) return@launch
+                if (pos != null) {
+                    doc.select(pos, pos)
+                    hideSearch()
+                } else result = "超出文件行数"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { result = e.message ?: "定位失败" }
+        }
+    }
+
+    fun replaceMatch(all: Boolean) {
+        val term = query
+        if (term.isEmpty()) return
+        val value = replacement.text.toString()
+        val file = doc.file
+        if (!all) {
+            if (previous != term || doc.start != found || doc.end != next) { find(); return }
+            val from = found
+            doc.replaceRange(from, next, value)
+            doc.enqueue {
+                next = doc.caret
+                previous = term
+                found = -1L
+                find()
+            }
+            return
+        }
+        if (file.size > 8L * 1024 * 1024) { result = "超过 8 MiB，请逐个替换"; return }
+        searchJob?.cancel()
+        result = "正在替换…"
+        searchJob = scope.launch {
+            try {
+                val (text, count) = withContext(Dispatchers.Default) {
+                    val raw = file.selectedText(file.bom.toLong(), file.size)
+                    var total = 0
+                    var index = 0
+                    while (true) {
+                        val hit = raw.indexOf(term, index)
+                        if (hit < 0) break
+                        index = hit + term.length
+                        total++
+                    }
+                    require(raw.length + total.toLong() * (value.length - term.length) <= 16L * 1024 * 1024) { "替换结果过大" }
+                    raw.replace(term, value) to total
+                }
+                if (file !== doc.file || term != query || value != replacement.text.toString()) return@launch
+                doc.enqueue {
+                    if (file !== doc.file) return@enqueue
+                    if (count > 0 && value != term) doc.replace(file.bom.toLong(), file.size, text, file.bom.toLong())
+                    result = "匹配 $count 处"
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { result = e.message ?: "替换失败" }
         }
     }
 
@@ -169,6 +248,7 @@ internal class Editor(
     }
 
     fun find() {
+        if (jumping && search) return jump()
         if (!search || query.isEmpty()) return action(Action.Find)
         searchJob?.cancel()
         val term = query
@@ -184,6 +264,7 @@ internal class Editor(
                     result = "已到末尾，再按 F3 从头查找"
                     next = 0
                 } else {
+                    found = pos
                     next = pos + term.toByteArray(file.charset).size
                     doc.select(pos, next)
                     result = "偏移 $pos B"
@@ -251,7 +332,17 @@ internal class Editor(
             }
             return true
         }
+        if (editing && event.isAltPressed && !event.isCtrlPressed) {
+            when (key) {
+                Key.DirectionUp -> doc.lines(LineAction.Up)
+                Key.DirectionDown -> doc.lines(LineAction.Down)
+                else -> return false
+            }
+            return true
+        }
         if (event.isCtrlPressed && !event.isAltPressed) when (key) {
+            Key.G -> searchMode(line = true)
+            Key.H -> searchMode(replace = true)
             Key.N -> newWindow()
             Key.O -> action(Action.Open)
             Key.S -> save(shift)
@@ -260,10 +351,15 @@ internal class Editor(
             Key.J, Key.Spacebar -> language(Feature.COMPLETE)
             Key.K -> if (shift) configure(false) else return false
             Key.Equals, Key.Plus -> action(Action.Larger)
-            Key.Minus -> action(Action.Smaller)
+            Key.U -> if (shift) doc.unfold() else return false
+            Key.Minus -> if (shift) doc.toggleFold() else action(Action.Smaller)
             Key.Zero -> resetZoom()
             Key.Comma -> action(Action.Settings)
             else -> if (!editing) return false else when (key) {
+                Key.Slash -> doc.lines(LineAction.Comment)
+                Key.D -> doc.lines(LineAction.Duplicate)
+                Key.L -> if (shift) doc.lines(LineAction.Delete) else return false
+                Key.Backslash -> doc.jumpPair()
                 Key.A -> doc.selectAll()
                 Key.X -> doc.cut()
                 Key.C -> doc.copySelection()

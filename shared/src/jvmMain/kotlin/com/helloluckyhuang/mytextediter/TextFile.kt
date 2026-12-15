@@ -313,6 +313,34 @@ class TextFile private constructor(
         return Page(rows, anchor, number)
     }
 
+    fun offsetOfLine(line: Long, checkActive: () -> Unit): Long? {
+        require(line > 0)
+        verify()
+        if (line == 1L) return bom.toLong()
+        var remaining = line - 1
+        var pos = bom.toLong()
+        val block = ByteBuffer.allocate(256 * 1024)
+        if (charset == Charsets.UTF_16LE) block.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        var cr = false
+        channel().use { source ->
+            while (pos < size) {
+                checkActive()
+                block.clear().limit(min(block.capacity().toLong(), size - pos).toInt())
+                root!!.read(source, pos, block)
+                block.flip()
+                while (block.remaining() >= unit) {
+                    val c = if (unit == 1) block.get().toInt() else block.short.toInt()
+                    if (cr && c != 10 && --remaining == 0L) return pos
+                    cr = c == 13
+                    pos += unit
+                    if (c == 10 && --remaining == 0L) return pos
+                }
+                if (block.hasRemaining()) break
+            }
+        }
+        return if (cr && remaining == 1L) pos else null
+    }
+
     fun find(query: String, from: Long, cancelled: () -> Boolean): Long? {
         require(query.isNotEmpty())
         val encoded = charset.newEncoder().encode(CharBuffer.wrap(query))

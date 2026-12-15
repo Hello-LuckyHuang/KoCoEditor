@@ -1,0 +1,102 @@
+package com.helloluckyhuang.mytextediter
+
+internal fun DocumentState.typeText(value: String) = enqueue {
+    val c = value.singleOrNull()
+    val close = c?.partner()
+    when {
+        !Appearance.current.pairs || c == null -> insertNow(value)
+        close != null && start < end -> surround(c, close)
+        start < end || close == null && c !in CLOSE -> insertNow(value)
+        else -> atCaret { row, _ ->
+            val col = row.column(caret, file.charset)
+            val next = row.text.getOrNull(col)
+            when {
+                c in CLOSE && next == c -> move(caret + unitBytes, false)
+                close != null -> replace(caret, caret, "$c$close", caret + unitBytes)
+                else -> insertNow(value)
+            }
+        }
+    }
+}
+
+internal fun DocumentState.newLine() = enqueue {
+    if (!loaded(start)) return@enqueue insertNow(eol)
+    val row = sourcePage.rows[sourcePage.index(start)]
+    val prefix = row.text.take(row.column(start, file.charset))
+    val indent = prefix.takeWhile { it == ' ' || it == '\t' }
+    val closing = prefix.trimEnd().lastOrNull()?.partner()
+    val inner = if (closing != null || prefix.trimEnd().endsWith(':'))
+        indent + if ('\t' in indent) "\t" else "    " else indent
+    val before = eol + inner
+    val after = if (start == end && closing != null && row.text.getOrNull(prefix.length) == closing) eol + indent else ""
+    replace(start, end, before + after, start + before.toByteArray(file.charset).size)
+}
+
+internal enum class LineAction { Indent, Outdent, Comment, Duplicate, Delete, Up, Down }
+
+internal fun DocumentState.lines(action: LineAction, tab: Boolean = false) = enqueue {
+    if (tab && action == LineAction.Indent && start == end) return@enqueue insertNow("\t")
+    if (!loaded(start) || !loaded(end)) return@enqueue report("所选行超出当前读取范围")
+    val rows = sourcePage.rows
+    val a = sourcePage.index(start)
+    val b = sourcePage.index(if (end > start) end - 1 else end)
+    val lo = if (action == LineAction.Up) a - 1 else a
+    val hi = if (action == LineAction.Down) b + 1 else b
+    if (lo < 0 || hi > rows.lastIndex) return@enqueue
+    val block = rows.subList(lo, hi + 1)
+    if (block.any { !it.editable || it.continued || it.delimiter.isEmpty() && it.end != file.size } ||
+        block.zipWithNext().any { (x,y) -> x.end != y.offset }) return@enqueue report("请先展开折叠或选取完整行")
+    val first = block.first()
+    val last = block.last()
+    val codec = file.charset
+    val text = block.map { it.text }.toMutableList()
+    val marker = when (languageOf(file.path)) {
+        "python", "toml", "yaml", "powershell", "shellscript" -> "#"
+        "sql", "lua" -> "--"
+        "html", "xml", "markdown" -> "<!--"
+        else -> "//"
+    }
+    val uncomment = text.all { it.isBlank() || it.trimStart().startsWith(marker) }
+    when (action) {
+        LineAction.Delete -> {
+            val from = if (last.end == file.size && last.delimiter.isEmpty() && lo > 0 && rows[lo-1].end == first.offset)
+                first.offset - rows[lo-1].delimiter.toByteArray(codec).size else first.offset
+            return@enqueue replace(from, last.end, "")
+        }
+        LineAction.Duplicate -> {
+            val copy = block.joinToString("") { it.text + it.delimiter }
+            val sep = if (last.delimiter.isEmpty()) eol else ""
+            val offset = last.end + sep.toByteArray(codec).size
+            return@enqueue replace(last.end, last.end, sep + copy, offset + (caret - first.offset))
+        }
+        LineAction.Up -> text.add(text.removeAt(0))
+        LineAction.Down -> text.add(0, text.removeAt(text.lastIndex))
+        else -> for (i in text.indices) {
+            val s = text[i]
+            val pad = s.takeWhile { it == ' ' || it == '\t' }
+            val code = s.drop(pad.length)
+            text[i] = when (action) {
+                LineAction.Indent -> "    $s"
+                LineAction.Outdent -> if (s.startsWith('\t')) s.drop(1) else s.drop(s.takeWhile { it == ' ' }.length.coerceAtMost(4))
+                else -> when {
+                    code.isEmpty() -> s
+                    uncomment -> pad + code.removePrefix(marker).removePrefix(" ").let {
+                        if (marker == "<!--") it.removeSuffix(" -->") else it
+                    }
+                    else -> "$pad$marker $code" + if (marker == "<!--") " -->" else ""
+                }
+            }
+        }
+    }
+    val parts = text.mapIndexed { i, s -> s + block[i].delimiter }
+    val delta = when (action) { LineAction.Down -> 1; LineAction.Up -> -1; else -> 0 }
+    val left = a - lo + delta
+    val right = b - lo + delta
+    val at = first.offset + parts.take(left).sumOf { it.toByteArray(codec).size }
+    val to = if (start == end) {
+        val old = rows[a]
+        val col = (old.column(caret, codec) + text[left].length - old.text.length).coerceIn(0, text[left].length)
+        at + text[left].take(col).toByteArray(codec).size
+    } else at + parts.subList(left, right + 1).sumOf { it.toByteArray(codec).size }
+    replace(first.offset, last.end, parts.joinToString(""), to, if (start == end) to else at)
+}

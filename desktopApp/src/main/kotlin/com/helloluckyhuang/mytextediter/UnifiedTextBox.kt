@@ -28,8 +28,8 @@ private fun DocumentState.editKey(event: KeyEvent): Boolean {
     when (event.key) {
         Key.Backspace -> erase(true)
         Key.Delete -> erase(false)
-        Key.Tab -> insert("\t")
-        Key.Enter, Key.NumPadEnter -> insert("\n")
+        Key.Tab -> lines(if (event.isShiftPressed) LineAction.Outdent else LineAction.Indent, tab = true)
+        Key.Enter, Key.NumPadEnter -> newLine()
         Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown,
         Key.MoveHome, Key.MoveEnd, Key.PageUp, Key.PageDown -> navigate(event.key, event.isShiftPressed, event.isCtrlPressed)
         else -> return false
@@ -51,7 +51,7 @@ private fun InputSession(doc: DocumentState, lines: SkiaLines, focus: FocusReque
             if (ready && input.composition == null) {
                 val committed = input.text.toString()
                 input.edit { replace(0, length, "") }
-                doc.insert(committed)
+                doc.typeText(committed)
             }
         }
     }
@@ -91,11 +91,12 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var auto by remember { mutableIntStateOf(0) }
     val gutter = with(density) {
-        maxOf(64.dp.roundToPx(), (doc.file.size.toString().length + 1) * 7.2.dp.roundToPx() + 26.dp.roundToPx())
+        maxOf(64.dp.roundToPx(), (doc.file.size.toString().length + 1) * 7.2.dp.roundToPx() + 38.dp.roundToPx())
     }
     fun measure(view: IntSize) {
         if (view.width > 0 && (!doc.uses(lines) || doc.width != view.width ||
                 doc.height != view.height || doc.gutter != gutter)) {
+            doc.foldWidth = with(density) { 28.dp.roundToPx() }
             val wrap = if (settings.wrap) {
                 val right = with(density) { 10.dp.roundToPx() }
                 WrapLayout(settings.font, size, max(lines.cell, view.width - gutter - right))

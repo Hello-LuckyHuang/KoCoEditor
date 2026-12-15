@@ -31,7 +31,9 @@ internal const val MIN_SIZE = 10
 internal const val MAX_SIZE = 36
 internal const val DEFAULT_FONT = "Consolas"
 
-internal data class EditorSettings(val font: String = DEFAULT_FONT, val size: Int = 16, val wrap: Boolean = false)
+internal data class EditorSettings(val font: String = DEFAULT_FONT, val size: Int = 16, val wrap: Boolean = false,
+    val pairs: Boolean = true, val sticky: Boolean = true, val guides: Boolean = true
+)
 
 internal object Appearance {
     private val path = Path.of(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), NAME, "settings.properties")
@@ -44,7 +46,10 @@ internal object Appearance {
         EditorSettings(
             p.getProperty("font")?.takeIf { it.isNotBlank() } ?: DEFAULT_FONT,
             p.getProperty("size")?.toIntOrNull()?.takeIf { it in MIN_SIZE..MAX_SIZE } ?: 16,
-            p.getProperty("wrap").toBoolean()
+            p.getProperty("wrap").toBoolean(),
+            p.getProperty("pairs", "true").toBoolean(),
+            p.getProperty("sticky", "true").toBoolean(),
+            p.getProperty("guides", "true").toBoolean()
         )
     }.getOrDefault(EditorSettings())
 
@@ -54,6 +59,9 @@ internal object Appearance {
                 setProperty("font", value.font)
                 setProperty("size", value.size.toString())
                 setProperty("wrap", value.wrap.toString())
+                setProperty("pairs", value.pairs.toString())
+                setProperty("sticky", value.sticky.toString())
+                setProperty("guides", value.guides.toString())
             }
             val out = ByteArrayOutputStream()
             p.store(out, NAME)
@@ -72,6 +80,9 @@ internal fun SettingsWindow(editor: Editor) {
     val original = remember { Appearance.current }
     var font by remember { mutableStateOf(original.font) }
     var wrap by remember { mutableStateOf(original.wrap) }
+    var pairs by remember { mutableStateOf(original.pairs) }
+    var sticky by remember { mutableStateOf(original.sticky) }
+    var guides by remember { mutableStateOf(original.guides) }
     val sizeInput = rememberTextFieldState(original.size.toString())
     val size = sizeInput.text.toString().toIntOrNull()
     val valid = size != null && size in MIN_SIZE..MAX_SIZE
@@ -86,7 +97,7 @@ internal fun SettingsWindow(editor: Editor) {
     fun setSize(n: Int) = sizeInput.setTextAndPlaceCursorAtEnd(n.coerceIn(MIN_SIZE, MAX_SIZE).toString())
     fun save() {
         if (!valid || saving) return
-        val settings = EditorSettings(font, preview, wrap)
+        val settings = EditorSettings(font, preview, wrap, pairs, sticky, guides)
         saving = true
         scope.launch {
             try {
@@ -114,7 +125,7 @@ internal fun SettingsWindow(editor: Editor) {
         if (filtered.isNotEmpty()) list.scrollToItem(filtered.indexOf(font).coerceAtLeast(0))
     }
     DialogWindow(onCloseRequest = ::close, title = "设置", resizable = false,
-        state = rememberDialogState(width = 638.dp, height = 446.dp),
+        state = rememberDialogState(width = 638.dp, height = 484.dp),
         onPreviewKeyEvent = {
             if (it.type == KeyEventType.KeyDown && it.key == Key.Escape) { close(); true } else false
         }) {
@@ -148,16 +159,13 @@ internal fun SettingsWindow(editor: Editor) {
                         ButtonText("+") { setSize(preview + 1) }
                         Label("$MIN_SIZE – $MAX_SIZE", color = Color(0xFF627480))
                     }
-                    Row(Modifier.height(26.dp).toggleable(wrap, role = Role.Checkbox, onValueChange = { wrap = it }),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Canvas(Modifier.size(15.dp).background(if (wrap) Accent else Color.White).border(1.dp, Accent)) {
-                            if (wrap) {
-                                val u = this.size.width / 15
-                                drawLine(Color.White, Offset(3*u, 7*u), Offset(6*u, 10*u), 1.8f*u)
-                                drawLine(Color.White, Offset(6*u, 10*u), Offset(12*u, 4*u), 1.8f*u)
-                            }
-                        }
-                        Label("自动换行")
+                    Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                        Check("自动换行", wrap) { wrap = it }
+                        Check("自动配对括号", pairs) { pairs = it }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                        Check("作用域吸顶", sticky) { sticky = it }
+                        Check("缩进引导线", guides) { guides = it }
                     }
                     Label("预览", bold = true)
                     FontPreview(font, preview, wrap, Modifier.weight(1f).fillMaxWidth())
@@ -170,6 +178,9 @@ internal fun SettingsWindow(editor: Editor) {
                     font = DEFAULT_FONT
                     setSize(16)
                     wrap = false
+                    pairs = true
+                    sticky = true
+                    guides = true
                     search.setTextAndPlaceCursorAtEnd("")
                     scope.launch { list.scrollToItem(fonts.indexOf(DEFAULT_FONT).coerceAtLeast(0)) }
                 }
@@ -190,5 +201,19 @@ private fun FontPreview(font: String, sizeSp: Int, wrap: Boolean, modifier: Modi
             try { drawIntoCanvas { paragraph.paint(it.skiaCanvas, 0f, 0f) } }
             finally { paragraph.close() }
         }
+    }
+}
+@Composable
+private fun Check(label: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.height(26.dp).toggleable(checked, role = Role.Checkbox, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Canvas(Modifier.size(15.dp).background(if (checked) Accent else Color.White).border(1.dp, Accent)) {
+            if (checked) {
+                val u = this.size.width / 15
+                drawLine(Color.White, Offset(3*u, 7*u), Offset(6*u, 10*u), 1.8f*u)
+                drawLine(Color.White, Offset(6*u, 10*u), Offset(12*u, 4*u), 1.8f*u)
+            }
+        }
+        Label(label)
     }
 }

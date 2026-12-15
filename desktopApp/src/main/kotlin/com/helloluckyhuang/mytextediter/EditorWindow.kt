@@ -70,7 +70,9 @@ internal fun editCommands(e: Editor): List<Command> = listOf(
     Command("撤销", "Ctrl+Z", e.doc::undo), Command("重做", "Ctrl+Y", e.doc::redo),
     Command("剪切", "Ctrl+X", e.doc::cut), Command("复制", "Ctrl+C", e.doc::copySelection),
     Command("粘贴", "Ctrl+V", e.doc::paste), Command("全选", "Ctrl+A", e.doc::selectAll),
-    Command("查找…", "Ctrl+F") { e.action(Action.Find) }, Command("查找下一处", "F3", e::find)
+    Command("查找…", "Ctrl+F") { e.action(Action.Find) }, Command("查找下一处", "F3", e::find),
+    Command("替换…", "Ctrl+H") { e.searchMode(replace = true) },
+    Command("转到行…", "Ctrl+G") { e.searchMode(line = true) }
 )
 
 @Composable
@@ -132,7 +134,19 @@ private fun Menus(e: Editor) {
                 Command("关闭窗口", "Ctrl+W", e::close)
             ),
             "编辑" to editCommands(e),
+            "行" to listOf(
+                Command("增加缩进", "Tab") { e.doc.lines(LineAction.Indent) },
+                Command("减少缩进", "Shift+Tab") { e.doc.lines(LineAction.Outdent) },
+                Command("切换行注释", "Ctrl+/") { e.doc.lines(LineAction.Comment) },
+                Command("复制到下一行", "Ctrl+D") { e.doc.lines(LineAction.Duplicate) },
+                Command("删除行", "Ctrl+Shift+L") { e.doc.lines(LineAction.Delete) },
+                Command("向上移动", "Alt+↑") { e.doc.lines(LineAction.Up) },
+                Command("向下移动", "Alt+↓") { e.doc.lines(LineAction.Down) }
+            ),
             "查看" to listOf(
+                Command("转到配对括号", "Ctrl+\\") { e.doc.jumpPair() },
+                Command("折叠或展开作用域", "Ctrl+Shift+-") { e.doc.toggleFold() },
+                Command("全部展开", "Ctrl+Shift+U") { e.doc.unfold() },
                 Command("放大", "Ctrl++") { e.action(Action.Larger) },
                 Command("缩小", "Ctrl+-") { e.action(Action.Smaller) },
                 Command("恢复默认字号", "Ctrl+0", e::resetZoom),
@@ -165,10 +179,17 @@ private fun SearchBar(e: Editor) {
     LaunchedEffect(e.focus) { focus.requestFocus() }
     Row(Modifier.fillMaxWidth().background(Paper).padding(10.dp, 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Label("查找")
-        LaunchedEffect(e.searchField.text) { e.result = "" }
-        Field(e.searchField, Modifier.width(255.dp).focusRequester(focus), submit = e::find)
-        ButtonText("下一处  F3", onClick = e::find)
+        Label(if (e.jumping) "行号" else "查找")
+        val input = if (e.jumping) e.lineNumber else e.searchField
+        LaunchedEffect(input.text, e.replacement.text) { e.result = "" }
+        Field(input, Modifier.width(if (e.replacing) 180.dp else 230.dp).focusRequester(focus), submit = e::find)
+        ButtonText(if (e.jumping) "转到" else "下一处  F3", onClick = e::find)
+        if (e.replacing) {
+            Label("替换为")
+            Field(e.replacement, Modifier.width(160.dp), submit = { e.replaceMatch(false) })
+            ButtonText("替换") { e.replaceMatch(false) }
+            ButtonText("全部替换") { e.replaceMatch(true) }
+        }
         ButtonText("关闭  Esc", onClick = e::hideSearch)
         Label(e.result, Modifier.weight(1f), Accent)
     }

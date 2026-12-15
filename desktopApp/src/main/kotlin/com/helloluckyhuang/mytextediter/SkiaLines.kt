@@ -141,9 +141,13 @@ internal class SkiaLines(
             canvas.drawRect(Rect.makeXYWH(x, y, w, height), paint)
         }
         fill(0f, 0f, left - pad, doc.height.toFloat(), 0xFFF4F7F9.toInt())
+        val spaceWidth = layout(" ").maxIntrinsicWidth
+        val match = doc.match()
+        val folds = doc.folds.associateBy { it.body }
+        fun advance(row: Row): Long = if (row.delimiter.isEmpty()) 0L else 1L + (folds[row.end]?.hidden ?: 0)
         var number = doc.firstLine?.let { first ->
             var n = first
-            for (k in 0 until top) if (page.rows[k].delimiter.isNotEmpty()) n++
+            for (k in 0 until top) n += advance(page.rows[k])
             n
         }
         for (i in top..last) {
@@ -157,9 +161,14 @@ internal class SkiaLines(
             }
             if (label != null) {
                 val tag = layout(label, label = true)
-                tag.paint(canvas, left - 2 * pad - tag.maxIntrinsicWidth, y + (h - tag.height) / 2)
+                tag.paint(canvas, left - 3 * pad - tag.maxIntrinsicWidth, y + (h - tag.height) / 2)
             }
-            if (number != null && row.delimiter.isNotEmpty()) number++
+            if (number != null) number += advance(row)
+            val block = doc.blockAt(row.offset)
+            if (block != null) {
+                val icon = layout(if (block in doc.folds) "▸" else "▾", label = true)
+                icon.paint(canvas, left - 2.45f * pad, y + (h - icon.height) / 2)
+            }
             canvas.save()
             canvas.clipRect(Rect.makeXYWH(left - pad, y, doc.width.toFloat(), h))
             val source = doc.sourcePage
@@ -176,7 +185,32 @@ internal class SkiaLines(
                 val to = x(doc.end) + if (doc.end >= row.end && row.delimiter.isNotEmpty()) cell else 0
                 fill(from, y, max(1f, to - from), h, 0xFFBADDF8.toInt())
             }
+            if (Appearance.current.guides && !row.continued) {
+                var spaces = 0
+                for (c in row.text) {
+                    if (c != ' ' && c != '\t') break
+                    if (spaces % 4 == 0) {
+                        val guide = origin + spaces * spaceWidth
+                        if (guide > doc.width) break
+                        fill(guide, y, density, h, 0xFFD8E2E8.toInt())
+                    }
+                    spaces += if (c == '\t') 4 else 1
+                }
+            }
+            fun highlight(pos: Long) {
+                if (pos < row.offset || pos >= row.end) return
+                val a = x(pos)
+                fill(a, y + density, max(density, x(pos + doc.unitBytes) - a), h - 2*density, 0xFF92DFCB.toInt())
+            }
+            if (match != null && doc.start == doc.end) {
+                highlight(match.first)
+                highlight(match.second)
+            }
             paragraph.paint(canvas, origin, y + (h - paragraph.height) / 2)
+            folds[row.end]?.let {
+                val note = layout("  …  ${it.hidden} 行", label = true)
+                note.paint(canvas, origin + paragraph.maxIntrinsicWidth, y + (h - note.height) / 2)
+            }
             for (mark in problems) if (mark.start < row.end && mark.end > row.offset) {
                 val a = x(mark.start)
                 val b = max(a + 3 * density, x(mark.end))
@@ -195,6 +229,16 @@ internal class SkiaLines(
             }
             canvas.restore()
         }
+        val pinned = doc.sticky()
+        pinned.forEachIndexed { i, scope ->
+            val y = i * h
+            fill(0f, y, doc.width.toFloat(), h, 0xFFF0F6F7.toInt())
+            val title = layout(scope.title.expand())
+            title.paint(canvas, left, y + (h - title.height) / 2)
+            val pin = layout("↑", label = true)
+            pin.paint(canvas, left - 2.45f * pad, y + (h - pin.height) / 2)
+        }
+        if (pinned.isNotEmpty()) fill(0f, h * pinned.size, doc.width.toFloat(), density, 0xFFB7CBCF.toInt())
     }
 
     override fun close() {
