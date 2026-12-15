@@ -14,13 +14,44 @@ import kotlin.math.min
 
 private const val RADIUS = 96 * 1024
 private const val ROWS = 400
-private const val SMALL = 128 * 1024
+private const val ENCODING_SAMPLE = 128 * 1024
+private const val LINE_BLOCK = 128 * 1024
+
+// One cumulative line number per complete block, relative to the BOM.
+// Revisions share their unchanged prefix. Only an append can require a copy.
+private class LineIndex(
+    private var values: LongArray = LongArray(0),
+    private var count: Int = 0,
+    private var shared: Boolean = false
+) {
+    @Synchronized fun prefix(bytes: Long): LineIndex {
+        val keep = minOf(count.toLong(), bytes / LINE_BLOCK).toInt()
+        if (keep == 0) return LineIndex()
+        shared = true
+        return LineIndex(values, keep, true)
+    }
+
+    @Synchronized fun nearest(bytes: Long): Pair<Long, Long> {
+        val n = minOf(count.toLong(), bytes / LINE_BLOCK).toInt()
+        return n.toLong() * LINE_BLOCK to if (n == 0) 1L else values[n - 1]
+    }
+
+    @Synchronized fun append(bytes: Long, line: Long) {
+        // Another reader may already have extended the same immutable revision.
+        if (bytes != (count + 1L) * LINE_BLOCK) return
+        if (shared || count == values.size) {
+            values = values.copyOf(maxOf(16, count + count / 2))
+            shared = false
+        }
+        values[count++] = line
+    }
+}
 
 data class Row(
     val offset: Long, val end: Long, val text: String, val continued: Boolean,
     val delimiter: String, val editable: Boolean
 )
-data class Page(val rows: List<Row>, val anchor: Int) {
+data class Page(val rows: List<Row>, val anchor: Int, val firstLine: Long? = null) {
     val widthUnits = rows.maxOf { row ->
         row.text.fold(0) { n, c -> n + when {
             c == '\t' -> 4
@@ -30,29 +61,6 @@ data class Page(val rows: List<Row>, val anchor: Int) {
     }
     fun index(offset: Long) = rows.binarySearchBy(offset) { it.offset }.let {
         if (it >= 0) it else (-it - 2).coerceAtLeast(0)
-    }
-}
-
-data class Section(val start: Long, val end: Long, val raw: String) {
-    val eol = Regex("\r\n?|\n").find(raw)?.value ?: "\r\n"
-    val text = raw.replace("\r\n", "\n").replace('\r', '\n')
-
-    // Keep original delimiters outside the changed span, including in mixed-EOL logs.
-    fun restore(value: String): String {
-        if (text == value) return raw
-        if (raw == text && eol == "\n") return value
-        val prefix = text.commonPrefixWith(value).length
-        val suffix = min(text.commonSuffixWith(value).length, min(value.length, text.length) - prefix)
-        fun rawIndex(index: Int): Int {
-            var pos = 0
-            repeat(index) {
-                if (raw[pos++] == '\r' && raw.getOrNull(pos) == '\n') pos++
-            }
-            return pos
-        }
-        return raw.substring(0, rawIndex(prefix)) +
-            value.substring(prefix, value.length - suffix).replace("\n", eol) +
-            raw.substring(rawIndex(text.length - suffix))
     }
 }
 
@@ -71,33 +79,34 @@ private fun FileChannel.bytes(start: Long, count: Int): ByteArray {
 }
 
 class TextFile private constructor(
-    val path: Path, private val stamp: Stamp, val charset: Charset, val bom: Int,
-    private val root: Piece? = if (stamp.size > 0) Piece(0, stamp.size) else null
+    val path: Path?, private val stamp: Stamp?, val charset: Charset, val bom: Int,
+    private val root: Piece? = if (stamp != null && stamp.size > 0) Piece(0, stamp.size) else null,
+    private val lines: LineIndex = LineIndex()
 ) {
     val size get() = root?.total ?: 0L
     private val unit = if (bom == 2) 2 else 1
 
     companion object {
+        fun empty() = TextFile(null, null, Charsets.UTF_8, 0)
+
         fun open(input: Path): TextFile {
             val path = input.toRealPath()
             val stamp = path.stamp()
             val head = FileChannel.open(path).use {
-                it.bytes(0, if (stamp.size <= SMALL) stamp.size.toInt() else 3)
+                it.bytes(0, minOf(stamp.size, ENCODING_SAMPLE.toLong()).toInt())
             }
             val (charset, skip) = when {
                 head.size >= 3 && head[0] == (-17).toByte() && head[1] == (-69).toByte() && head[2] == (-65).toByte() ->
                     Charsets.UTF_8 to 3
                 head.size >= 2 && head[0] == (-1).toByte() && head[1] == (-2).toByte() -> Charsets.UTF_16LE to 2
                 head.size >= 2 && head[0] == (-2).toByte() && head[1] == (-1).toByte() -> Charsets.UTF_16BE to 2
-                stamp.size <= SMALL && head.any { it < 0 } -> {
+                head.size.toLong() == stamp.size && head.any { it < 0 } -> {
                     val utf8 = String(head, Charsets.UTF_8)
                     // Legacy Windows Chinese files: only enable edits after a lossless round trip.
                     if ('\uFFFD' in utf8 && !utf8.toByteArray().contentEquals(head)) {
                         val gbk = Charset.forName("GBK")
                         val decoded = String(head, gbk)
-                        if (decoded.toByteArray(gbk).contentEquals(head) &&
-                            decoded.lineSequence().take(4001).count() <= 4000 &&
-                            decoded.lineSequence().all { it.length <= 2048 } && '\u0000' !in decoded) {
+                        if ('\u0000' !in decoded && decoded.toByteArray(gbk).contentEquals(head)) {
                             return TextFile(path, stamp, gbk, 0)
                         }
                     }
@@ -109,7 +118,7 @@ class TextFile private constructor(
         }
     }
 
-    private fun verify() = check(path.stamp() == stamp) { "文件已被其他程序修改，请重新打开" }
+    private fun verify() = check(path == null || path.stamp() == stamp) { "文件已被其他程序修改，请重新打开" }
 
     // Offsets in the virtual document include the original BOM. Insertion points
     // come from decoded character boundaries, never from scrollbar estimates.
@@ -117,12 +126,14 @@ class TextFile private constructor(
         require(start >= bom && start <= end && end <= size && start % unit == 0L && end % unit == 0L)
         val encoded = charset.newEncoder().encode(CharBuffer.wrap(text))
         val bytes = ByteArray(encoded.remaining()).also { encoded.get(it) }
-        return TextFile(path, stamp, charset, bom, Piece.replace(root, start, end, bytes))
+        return TextFile(path, stamp, charset, bom, Piece.replace(root, start, end, bytes), lines.prefix(start - bom))
     }
+
+    private fun channel() = path?.let { FileChannel.open(it) }
 
     private fun read(start: Long, count: Int): ByteArray {
         val buffer = ByteBuffer.allocate(count)
-        if (count > 0) FileChannel.open(path).use { root!!.read(it, start, buffer) }
+        if (count > 0) channel().use { root!!.read(it, start, buffer) }
         return buffer.array()
     }
 
@@ -135,37 +146,61 @@ class TextFile private constructor(
     fun save(output: Path) {
         verify()
         atomicWrite(output) { dest ->
-            FileChannel.open(path).use { root?.write(it, dest) }
+            channel().use { root?.write(it, dest) }
             verify()
         }
     }
 
-    fun section(start: Long = bom.toLong(), end: Long = size): Section {
-        require(start >= bom && end <= size && end - start in 0..SMALL.toLong())
+    // The page reader only counts a bounded tail. A separate cancellable worker
+    // fills missing checkpoints without blocking the next drag or wheel event.
+    fun lineAtRow(offset: Long, checkActive: () -> Unit): Long {
+        require(offset in bom.toLong()..size)
         verify()
-        val raw = charset.newDecoder().decode(ByteBuffer.wrap(read(start, (end - start).toInt()))).toString()
-        require('\u0000' !in raw) { "检测到二进制内容，无法编辑" }
-        return Section(start, end, raw)
+        val result = countLines(offset, checkActive)
+        verify()
+        return result
     }
 
-    fun smallSection(): Section? {
-        if (size > SMALL) return null
-        val part = try {
-            section()
-        } catch (_: java.nio.charset.CharacterCodingException) {
-            return null
-        } catch (_: IllegalArgumentException) {
-            return null
+    private fun countLines(offset: Long, checkActive: () -> Unit): Long {
+        val target = offset - bom
+        val (start, initial) = lines.nearest(target)
+        if (start == target) return initial
+        var line = initial
+        var pos = start
+        val buffer = ByteBuffer.allocate(min(target - start, 8L * LINE_BLOCK).toInt() + unit)
+        val bytes = buffer.array()
+        val little = charset == Charsets.UTF_16LE
+        fun code(i: Int): Int {
+            val a = bytes[i].toInt() and 255
+            if (unit == 1) return a
+            val b = bytes[i + 1].toInt() and 255
+            return if (little) a or (b shl 8) else (a shl 8) or b
         }
-        var length = 0
-        var lines = 0
-        for (c in part.text) {
-            if (c == '\n') {
-                length = 0
-                if (++lines > 4000) return null
-            } else if (++length > 2048) return null
+        channel().use { source ->
+            while (pos < target) {
+                checkActive()
+                // Include the preceding code unit for CRLF split across blocks.
+                val lookBehind = if (pos == 0L) 0 else unit
+                val length = min(target - pos, 8L * LINE_BLOCK).toInt()
+                buffer.clear().limit(length + lookBehind)
+                root!!.read(source, bom + pos - lookBehind, buffer)
+                var i = lookBehind
+                var cr = lookBehind > 0 && code(0) == 13
+                while (i < buffer.limit()) {
+                    val end = minOf(i + LINE_BLOCK, buffer.limit())
+                    while (i + unit <= end) {
+                        val c = code(i)
+                        if (c == 13 || c == 10 && !cr) line++
+                        cr = c == 13
+                        i += unit
+                    }
+                    if (i < end) i = end
+                    if ((i - lookBehind) % LINE_BLOCK == 0) lines.append(pos + i - lookBehind, line)
+                }
+                pos += length
+            }
         }
-        return part
+        return line
     }
 
     // Find boundaries in a fixed byte window. Never seek to the beginning of a long line.
@@ -175,8 +210,9 @@ class TextFile private constructor(
         // Drag samples need only the viewport and a margin. Normal reads keep the full cache.
         val radius = min(RADIUS, 1024 + limit * 768)
         val target = at.coerceIn(bom.toLong(), size)
-        val base = ((target - radius).coerceAtLeast(bom.toLong()) / unit) * unit
-        val count = min(size - base, 2L * radius).toInt()
+        val gbk = charset.name() == "GBK"
+        val base = if (gbk && size <= 2L * RADIUS) 0L else ((target - radius).coerceAtLeast(bom.toLong()) / unit) * unit
+        val count = min(size - base, 2L * (if (gbk) RADIUS else radius)).toInt()
         val bytes = read(base, count)
         fun code(i: Int): Int {
             if (i < 0 || i + unit > count) return -1
@@ -186,6 +222,14 @@ class TextFile private constructor(
             return if (charset == Charsets.UTF_16LE) a or (b shl 8) else (a shl 8) or b
         }
         fun newline(i: Int) = code(i - unit) == 10 || (code(i - unit) == 13 && code(i) != 10)
+        // Track two-byte GBK characters before considering a display split.
+        val trails = if (gbk) BooleanArray(count).also {
+            var p = 0
+            while (p < count) {
+                if (code(p) in 129..254 && p + 1 < count) it[++p] = true
+                p++
+            }
+        } else null
         // Absolute grid keeps virtual rows stable when adjacent reads overlap.
         fun boundary(i: Int): Boolean {
             if (newline(i)) return true
@@ -193,9 +237,11 @@ class TextFile private constructor(
             val delta = ((base + i) and 511L).toInt()
             if (delta > 3 || c == 10 || c == 13) return false
             // Limit even malformed byte runs, without splitting valid code points.
-            if (unit == 1 && c in 128..191 && delta < 3) return false
+            if (trails != null) {
+                if (trails[i] || delta > 1 || delta == 1 && !trails[i - 1]) return false
+            } else if (unit == 1 && c in 128..191 && delta < 3) return false
             if (unit == 2 && c in 0xdc00..0xdfff && delta == 0) return false
-            for (step in unit..delta step unit) {
+            if (!gbk) for (step in unit..delta step unit) {
                 val prev = code(i - step)
                 if (unit == 1 && prev !in 128..191) return false
                 if (unit == 2 && prev !in 0xdc00..0xdfff) return false
@@ -250,12 +296,27 @@ class TextFile private constructor(
             rows.add(Row(size, size, "", false, "", true))
             if (target == size) anchor = rows.lastIndex
         }
-        return Page(rows, anchor)
+        val first = rows.first().offset
+        val number = if (base == bom.toLong()) {
+            var n = 1L
+            var j = unit
+            while (j <= first - base) {
+                if (newline(j)) n++
+                j += unit
+            }
+            n
+        } else if (first - bom - lines.nearest(first - bom).first < 2L * LINE_BLOCK) {
+            // Allow one checkpoint boundary plus a partial block so ordinary
+            // forward scrolling can extend the index without a blank gutter.
+            countLines(first) {}
+        } else null
+        return Page(rows, anchor, number)
     }
 
     fun find(query: String, from: Long, cancelled: () -> Boolean): Long? {
         require(query.isNotEmpty())
-        val pattern = query.toByteArray(charset)
+        val encoded = charset.newEncoder().encode(CharBuffer.wrap(query))
+        val pattern = ByteArray(encoded.remaining()).also { encoded.get(it) }
         val prefix = IntArray(pattern.size)
         var matched = 0
         for (i in 1 until pattern.size) {
@@ -264,9 +325,13 @@ class TextFile private constructor(
             prefix[i] = matched
         }
         verify()
-        FileChannel.open(path).use { channel ->
+        channel().use { channel ->
             val block = ByteBuffer.allocate(256 * 1024)
-            var offset = from.coerceIn(bom.toLong(), size)
+            // A GBK trail byte can itself match ASCII. Track character starts
+            // in a ring so a candidate never triggers another page read.
+            val starts = if (charset.name() == "GBK") BooleanArray(pattern.size) else null
+            var trail = false
+            var offset = if (starts == null) from.coerceIn(bom.toLong(), size) else 0L
             matched = 0
             while (offset < size && !cancelled()) {
                 block.clear()
@@ -275,11 +340,15 @@ class TextFile private constructor(
                 root!!.read(channel, offset, block)
                 for (i in 0 until n) {
                     val b = block.array()[i]
+                    if (starts != null) {
+                        starts[((offset + i) % pattern.size).toInt()] = !trail
+                        trail = !trail && (b.toInt() and 255) in 129..254
+                    }
                     while (matched > 0 && b != pattern[matched]) matched = prefix[matched - 1]
                     if (b == pattern[matched]) matched++
                     if (matched == pattern.size) {
                         val pos = offset + i + 1 - matched
-                        if (pos % unit == 0L) return pos
+                        if (pos >= from && pos % unit == 0L && (starts == null || starts[(pos % pattern.size).toInt()])) return pos
                         matched = prefix[matched - 1]
                     }
                 }
@@ -287,39 +356,6 @@ class TextFile private constructor(
             }
         }
         return null
-    }
-
-    fun save(part: Section, value: String, output: Path) {
-        val replacement = charset.newEncoder().encode(CharBuffer.wrap(part.restore(value)))
-        if (output != path && part.start == bom.toLong() && part.end == size && (!Files.exists(output) || !Files.isSameFile(output, path))) {
-            atomicWrite(output) { dest ->
-                val prefix = ByteBuffer.wrap(when (bom) {
-                    3 -> byteArrayOf(-17, -69, -65)
-                    2 -> "\uFEFF".toByteArray(charset)
-                    else -> byteArrayOf()
-                })
-                while (prefix.hasRemaining()) dest.write(prefix)
-                while (replacement.hasRemaining()) dest.write(replacement)
-            }
-            return
-        }
-        verify()
-        atomicWrite(output) { dest ->
-            FileChannel.open(path).use { source ->
-                fun copy(start: Long, end: Long) {
-                    var pos = start
-                    while (pos < end) {
-                        val n = source.transferTo(pos, min(16L shl 20, end - pos), dest)
-                        check(n > 0) { "无法复制原文件" }
-                        pos += n
-                    }
-                }
-                copy(0, part.start)
-                while (replacement.hasRemaining()) dest.write(replacement)
-                copy(part.end, size)
-            }
-            verify()
-        }
     }
 }
 

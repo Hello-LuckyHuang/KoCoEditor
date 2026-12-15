@@ -1,61 +1,51 @@
 package com.helloluckyhuang.mytextediter
 
-import java.awt.Color
-import java.awt.EventQueue
-import java.awt.image.BufferedImage
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.*
+import kotlinx.coroutines.*
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.CompletableFuture
-import javax.swing.UIManager
 import org.jetbrains.skia.impl.Library
-import kotlin.system.exitProcess
 
 internal const val NAME = "MyTextEditer"
-internal val icon by lazy {
-    BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB).apply {
-        createGraphics().run {
-            color = Color(0x087562)
-            fillRoundRect(1, 1, 30, 30, 7, 7)
-            color = Color.WHITE
-            for (i in 0..3) fillRect(7, 8 + 5 * i, if (i == 3) 10 else 18, 2)
-            dispose()
+
+private object Logo : Painter() {
+    override val intrinsicSize = Size(32f, 32f)
+    override fun DrawScope.onDraw() {
+        val s = size.minDimension / 32f
+        drawRoundRect(Color(0xFF006955), cornerRadius = CornerRadius(6 * s))
+        repeat(4) {
+            drawRect(Color.White, Offset(7*s, (7 + 5*it)*s), Size((if (it == 3) 11 else 18)*s, 2*s))
         }
     }
 }
 
-private var windowCount = 0
-
-internal fun closed(editor: Editor) {
-    editor.destroy()
-    if (--windowCount == 0) exitProcess(0)
-}
-
-internal fun newWindow() {
-    windowCount++
-    Editor().showEditor()
-}
-
-// The benchmark sets its clock immediately before invoking the Windows shell verb.
-// Both timestamps are from the actual document window, in a fresh process.
+// The shell starts the clock before launching the process. Both paints are part
+// of the actual Compose window. Finish on the next UI frame after both draws.
 internal class StartupTrace private constructor(private val path: Path, private val start: Long) {
     private val entered = System.currentTimeMillis() - start
     private var content = -1L
     private var toolbar = -1L
-    private var finished = false
+    private val firstDraw = CompletableDeferred<Unit>()
 
-    fun painted(editor: Editor, isToolbar: Boolean) {
-        if (finished) return
-        val now = System.currentTimeMillis() - start
-        if (isToolbar) {
-            if (toolbar < 0) toolbar = now
-        } else if (content < 0) content = now
-        if (content < 0 || toolbar < 0) return
-        finished = true
-        EventQueue.invokeLater {
-            val ready = System.currentTimeMillis() - start
-            Files.writeString(path, listOf(ProcessHandle.current().pid(), entered, content, toolbar, ready).joinToString(","))
-            if (System.getenv("MTE_BENCH_EXIT") == "1") editor.closeAfterBenchmark()
-        }
+    fun painted(tools: Boolean) {
+        val elapsed = System.currentTimeMillis() - start
+        if (tools) {
+            if (toolbar < 0) toolbar = elapsed
+        } else if (content < 0) content = elapsed
+        if (content >= 0 && toolbar >= 0 && !firstDraw.isCompleted) firstDraw.complete(Unit)
+    }
+
+    suspend fun finish() {
+        firstDraw.await()
+        withFrameNanos {}
+        val ready = System.currentTimeMillis() - start
+        Files.writeString(path, listOf(ProcessHandle.current().pid(), entered, content, toolbar, ready).joinToString(","))
     }
 
     companion object {
@@ -67,20 +57,35 @@ internal class StartupTrace private constructor(private val path: Path, private 
     }
 }
 
+private class Tab(val initial: Loaded, val trace: StartupTrace? = null)
+
 fun main(args: Array<String>) {
     val trace = StartupTrace.fromEnvironment()
-    val input = args.firstOrNull()?.let { name ->
-        CompletableFuture.supplyAsync { readDocument(Path.of(name), 0) }
+    val read = java.util.concurrent.CompletableFuture.supplyAsync {
+        try { loadDocument(args.firstOrNull()?.let { Path.of(it) }) }
+        catch (e: Exception) { loadDocument(null).copy(error = e.message ?: "无法打开文件") }
     }
-    // Load the toolbar's native drawing library concurrently with Swing window creation.
-    CompletableFuture.runAsync { Library.staticLoad() }
-    EventQueue.invokeLater {
-        UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
-        windowCount++
-        val editor = Editor(trace)
-        if (input == null) editor.showEditor()
-        else input.whenComplete { loaded, error ->
-            EventQueue.invokeLater { editor.openInitial(loaded, error) }
+    Library.staticLoad()
+    application {
+        val windows = remember { mutableStateListOf(Tab(read.join(), trace)) }
+        if (windows.isEmpty()) exitApplication()
+        for (tab in windows) key(tab) {
+            val scope = rememberCoroutineScope()
+            val editor = remember {
+                Editor(scope, tab.initial, { windows.add(Tab(loadDocument(null))) }, { windows.remove(tab) })
+            }
+            DisposableEffect(editor) { onDispose { editor.dispose() } }
+            Window(
+                onCloseRequest = editor::close,
+                state = rememberWindowState(width = 1060.dp, height = 720.dp, position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center)),
+                title = editor.title, icon = Logo
+            ) {
+                EditorWindow(editor, tab.trace)
+                if (tab.trace != null) LaunchedEffect(tab.trace) {
+                    tab.trace.finish()
+                    if (System.getenv("MTE_BENCH_EXIT") == "1" && !editor.dirty) windows.remove(tab)
+                }
+            }
         }
     }
 }

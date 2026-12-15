@@ -31,7 +31,7 @@ internal fun String.positionAt(offset: Int): Position {
 }
 
 // A single contiguous replacement suffices even if several keystrokes were
-// debounced. UTF-16 offsets agree with Swing and LSP's default position encoding.
+// debounced. UTF-16 indices match the default LSP position encoding.
 internal fun incrementalChange(old: String, value: String): TextDocumentContentChangeEvent {
     val prefix = old.commonPrefixWith(value).length
     val suffix = minOf(old.commonSuffixWith(value).length, minOf(old.length, value.length) - prefix)

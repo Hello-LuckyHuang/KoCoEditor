@@ -2,13 +2,10 @@ package com.helloluckyhuang.mytextediter
 
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.Position
-import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import javax.swing.JTextArea
-import javax.swing.SwingUtilities.invokeAndWait
 import kotlin.test.*
 
 class LanguageTest {
@@ -28,38 +25,6 @@ class LanguageTest {
         assertEquals(listOf(0, 3, 11), marks.spans.map { it.start })
     }
 
-    @Test fun highlighterPaintsWithoutEditing() {
-        invokeAndWait {
-            val field = JTextArea("def sample():\n\treturn \"中文\" # TODO")
-            val doc = field.document
-            val original = field.text
-            field.setSize(600, 130)
-            field.setUI(SyntaxUI(Syntax("python", listOf("TODO"))))
-            field.font = editorFont(18)
-            val image = BufferedImage(600, 130, BufferedImage.TYPE_INT_RGB)
-            fun paint(): Set<Int> {
-                val g = image.createGraphics()
-                field.paint(g)
-                g.dispose()
-                return image.getRGB(0, 0, image.width, image.height, null, 0, image.width).toSet()
-            }
-            val pixels = paint()
-            assertTrue(Syntax.KEYWORD.rgb in pixels)
-            assertTrue(Syntax.MATCH.rgb in pixels)
-            assertSame(doc, field.document)
-            assertEquals(original, field.text)
-            field.replaceRange("pass", original.indexOf("TODO"), original.length)
-            assertFalse(Syntax.MATCH.rgb in paint())
-            field.select(1, field.document.length - 2)
-            val marker = field.highlighter.addHighlight(0, 1, javax.swing.text.DefaultHighlighter.DefaultPainter)
-            val selection = field.selectedText
-            (field.ui as SyntaxUI).updateSyntax(Syntax("python", listOf("sample")))
-            assertEquals(selection, field.selectedText)
-            assertTrue(field.highlighter.highlights.any { it === marker })
-            paint()
-        }
-    }
-
     @Test fun unicodeIncrementalEditsAndOffsets() {
         val old = "# 😀\nx = '😂'\nprint(x)"
         val value = "# 😀\nx = '😊'\nprint(x)"
@@ -70,10 +35,14 @@ class LanguageTest {
         val changed = incrementalChange(old, "abc")
         assertEquals(old.positionAt(old.length), changed.range.end)
         assertEquals(Position(0, 4), old.positionAt(4))
-        invokeAndWait {
-            val field = JTextArea(old)
-            assertEquals(4, field.offsetAt(Position(0, 50)))
-            assertEquals(old.length, field.offsetAt(Position(400, 50)))
+        val file = TextFile.empty().replace(0, 0, old.replace("\n", "\r\n"))
+        val snap = LanguageSnapshot(file)
+        assertEquals(old, snap.text)
+        assertEquals(6L, snap.byteAt(Position(0, 50)))
+        assertEquals(8L, snap.byteAt(Position(1, 0)))
+        assertEquals(file.size, snap.byteAt(Position(400, 50)))
+        for (i in 0..old.length) {
+            if (i == old.length || !old[i].isLowSurrogate()) assertEquals(i, snap.index(snap.byteAt(i)))
         }
     }
 

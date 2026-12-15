@@ -43,7 +43,7 @@ internal class Piece(
         if (to > after) right?.visit(maxOf(0L, from - after), to - after, action)
     }
 
-    fun read(source: FileChannel, offset: Long, dest: ByteBuffer) {
+    fun read(source: FileChannel?, offset: Long, dest: ByteBuffer) {
         visit(offset, offset + dest.remaining()) { data, pos, len ->
             if (data != null) dest.put(data, pos.toInt(), len.toInt())
             else {
@@ -51,14 +51,14 @@ internal class Piece(
                 val start = dest.position()
                 dest.limit(start + len.toInt())
                 while (dest.hasRemaining()) {
-                    check(source.read(dest, pos + (dest.position() - start)) > 0) { "文件已改变，请重新打开" }
+                    check(checkNotNull(source).read(dest, pos + (dest.position() - start)) > 0) { "文件已改变，请重新打开" }
                 }
                 dest.limit(limit)
             }
         }
     }
 
-    fun write(source: FileChannel, dest: FileChannel) {
+    fun write(source: FileChannel?, dest: FileChannel) {
         val pending = ByteBuffer.allocate(64 * 1024)
         fun flush() {
             pending.flip()
@@ -71,7 +71,7 @@ internal class Piece(
                 val remaining = pos + len - at
                 if (data == null) {
                     flush()
-                    val n = source.transferTo(at, minOf(16L shl 20, remaining), dest)
+                    val n = checkNotNull(source).transferTo(at, minOf(16L shl 20, remaining), dest)
                     check(n > 0) { "无法复制原文件" }
                     at += n
                 } else {

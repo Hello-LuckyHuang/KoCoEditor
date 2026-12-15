@@ -61,12 +61,6 @@ $modules = 'java.desktop,java.logging,java.management,jdk.charsets,jdk.crypto.ec
 & "$Jdk25\bin\jlink.exe" --add-modules $modules --strip-debug --no-man-pages --no-header-files --output $runtime
 if ($LASTEXITCODE) { throw 'jlink failed.' }
 
-# Logical font mapping avoids a scan of every installed font when looking up Consolas.
-if (Test-Path "$env:WINDIR\Fonts\consola.ttf") {
-    $fontConfig = Get-Content "$runtime\lib\fontconfig.properties.src" -Raw -Encoding ASCII
-    $fontConfig = $fontConfig.Replace('monospaced.plain.alphabetic=Courier New','monospaced.plain.alphabetic=Consolas')
-    Set-Content "$runtime\lib\fontconfig.properties" -Value @($fontConfig, 'filename.Consolas=consola.ttf') -Encoding ASCII
-}
 & "$Jdk25\bin\jpackage.exe" --type app-image --runtime-image $runtime --input $inputDir --name MyTextEditer --main-jar editor.jar --main-class $main --dest $stage
 if ($LASTEXITCODE) { throw 'jpackage failed.' }
 

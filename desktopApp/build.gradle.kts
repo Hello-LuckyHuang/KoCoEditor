@@ -11,8 +11,7 @@ dependencies {
 
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
-    implementation(libs.compose.material3)
-    implementation(libs.kotlinx.coroutinesSwing)
+    implementation(libs.kotlinx.coroutinesCore)
     implementation(libs.lsp4j)
 
     testImplementation(libs.kotlin.test)
@@ -27,8 +26,7 @@ compose.desktop {
         mainClass = "com.helloluckyhuang.mytextediter.MainKt"
         jvmArgs += listOf(
             "-Xms32m", "-Xmx768m", "-XX:TieredStopAtLevel=1", "-Dfile.encoding=UTF-8",
-            "-XX:+UseSerialGC", "-Dswing.useSystemFontSettings=false", "-Dsun.java2d.d3d=false",
-            "-Dskiko.renderApi=SOFTWARE"
+            "-XX:+UseSerialGC", "-Dskiko.renderApi=SOFTWARE"
         )
 
         nativeDistributions {

@@ -1,267 +1,219 @@
 package com.helloluckyhuang.mytextediter
 
-import org.eclipse.lsp4j.*
-import java.awt.BorderLayout
-import java.awt.Color
-import java.awt.Component
-import java.awt.EventQueue
-import java.awt.Graphics
-import java.awt.Rectangle
-import java.awt.Shape
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.toArgb
+import kotlinx.coroutines.*
+import org.eclipse.lsp4j.Diagnostic
+import org.eclipse.lsp4j.DiagnosticSeverity
+import org.eclipse.lsp4j.Position
 import java.net.URI
-import java.nio.file.Files
 import java.nio.file.Path
-import javax.swing.*
-import javax.swing.event.DocumentEvent
-import javax.swing.event.DocumentListener
-import javax.swing.text.DefaultHighlighter
-import javax.swing.text.JTextComponent
-import javax.swing.text.View
 
-internal fun JTextArea.offsetAt(pos: Position): Int {
-    val line = pos.line.coerceIn(0, lineCount - 1)
-    val start = getLineStartOffset(line)
-    val last = if (line + 1 == lineCount) document.length else getLineEndOffset(line) - 1
-    return start + pos.character.coerceIn(0, last - start)
-}
+internal const val LSP_LIMIT = 2L * 1024 * 1024
 
-private class Underline(color: Color) : DefaultHighlighter.DefaultHighlightPainter(color) {
-    override fun paintLayer(g: Graphics, start: Int, end: Int, bounds: Shape, c: JTextComponent, view: View): Shape {
-        val a = c.modelToView2D(start)?.bounds ?: return bounds
-        val b = c.modelToView2D(end)?.bounds ?: return bounds
-        val right = if (a.y == b.y) b.x else bounds.bounds.maxX.toInt()
-        g.color = color
-        val y = a.y + a.height - 2
-        for (x in a.x until maxOf(a.x + 3, right) step 4) {
-            g.drawLine(x, y, x + 2, y - 2)
-            g.drawLine(x + 2, y - 2, x + 4, y)
-        }
-        return Rectangle(a.x, y - 2, maxOf(4, right - a.x + 4), 4)
-    }
-}
-
-// Only instantiated on explicit activation for a regular text document.
-internal class CodeSupport(
-    val path: Path, private val text: JTextArea, private val badge: JLabel,
-    private val report: (String) -> Unit, private val help: (String?) -> Unit,
-    private val open: (Path, Position) -> Unit
-) : DocumentListener, LspEvents, AutoCloseable {
-    private var revision = 1
-    private var sent = 1
-    private var serial = 0
-    private var closed = false
-    var failed = false
-        private set
-    private val highlights = ArrayList<Any>()
-    private var problems = emptyList<Diagnostic>()
-    private val session = LspSession(path, languageOf(path), this)
-    private val debounce = Timer(180) { flush() }.apply { isRepeats = false }
-    private var popup: JPopupMenu? = null
-    private var document = text.document
+// Conversion belongs to the LSP boundary, never to viewport rendering. Only a
+// live language service creates this bounded map between bytes and UTF-16.
+internal class LanguageSnapshot(val file: TextFile) {
+    init { require(file.size <= LSP_LIMIT) }
+    private val raw = file.selectedText(file.bom.toLong(), file.size)
+    val text = raw.replace("\r\n", "\n").replace('\r', '\n')
+    private val offsets = IntArray(text.length + 1)
+    private val lines = ArrayList<Int>()
 
     init {
-        badge.text = "LSP 启动中"
-        document.addDocumentListener(this)
-        session.start(text.text, revision)
+        lines.add(0)
+        var n = file.bom
+        var j = 0
+        val two = file.bom == 2
+        val utf8 = file.charset == Charsets.UTF_8
+        for (i in raw.indices) {
+            val c = raw[i]
+            offsets[j] = n
+            n += when {
+                two -> 2
+                c.code < 128 -> 1
+                !utf8 -> c.toString().toByteArray(file.charset).size
+                c.isHighSurrogate() -> 4
+                c.isLowSurrogate() -> 0
+                c.code < 2048 -> 2
+                else -> 3
+            }
+            if (c == '\r' && raw.getOrNull(i + 1) == '\n') {
+                continue
+            }
+            if (c == '\n' && raw.getOrNull(i - 1) == '\r') offsets[j] -= if (two) 2 else 1
+            j++
+            if (c == '\n' || c == '\r') lines.add(j)
+        }
+        offsets[j] = n
     }
 
-    private fun ui(block: () -> Unit) = EventQueue.invokeLater { if (!closed) block() }
+    fun index(byte: Long): Int {
+        var a = 0
+        var b = offsets.size
+        while (a < b) {
+            val mid = (a + b) ushr 1
+            if (offsets[mid] <= byte) a = mid + 1 else b = mid
+        }
+        return maxOf(0, a - 1)
+    }
 
-    override fun connected() = ui { badge.text = "LSP 就绪" }
+    fun byteAt(index: Int) = offsets[index.coerceIn(0, text.length)].toLong()
+    fun byteAt(pos: Position): Long {
+        val row = pos.line.coerceIn(lines.indices)
+        val start = lines[row]
+        val end = lines.getOrNull(row + 1)?.minus(1) ?: text.length
+        return byteAt(start + pos.character.coerceIn(0, end - start))
+    }
+}
+
+internal data class Suggestion(val label: String, val from: Long, val to: Long, val insert: String)
+
+internal class CodeSupport(
+    val path: Path, private val scope: CoroutineScope, private val editor: Editor
+) : LspEvents, AutoCloseable {
+    private val session = LspSession(path, languageOf(path), this)
+    private var snapshot: LanguageSnapshot? = null
+    private var pending: Job? = null
+    private var closed = false
+    private var revision = 0
+    private var serial = 0
+    var failed by mutableStateOf(false)
+        private set
+    var badge by mutableStateOf("LSP 启动中")
+        private set
+    var problems by mutableStateOf(emptyList<Mark>())
+        private set
+    private var items = emptyList<Diagnostic>()
+    var choices by mutableStateOf(emptyList<Suggestion>())
+        private set
+    var choice by mutableIntStateOf(0)
+
+    private fun ui(block: () -> Unit) {
+        scope.launch { if (!closed) block() }
+    }
+    override fun connected() = ui { badge = "LSP 就绪" }
     override fun error(reason: String, fatal: Boolean) = ui {
         if (fatal) {
             failed = true
-            debounce.stop()
-            clearMarks()
-            badge.text = "LSP 不可用"
+            badge = "LSP 不可用"
+            problems = emptyList()
+            items = emptyList()
+            pending?.cancel()
         }
-        report(reason)
-    }
-
-    private fun clearMarks() {
-        highlights.forEach { text.highlighter.removeHighlight(it) }
-        highlights.clear()
-        problems = emptyList()
+        editor.status = reason
     }
 
     override fun diagnostics(version: Int, items: List<Diagnostic>) = ui {
-        if (version != revision || failed) return@ui
-        clearMarks()
-        problems = items.sortedBy { text.offsetAt(it.range.start) }
-        for (item in problems) {
-            val start = text.offsetAt(item.range.start)
-            val end = text.offsetAt(item.range.end).coerceAtLeast(start + 1).coerceAtMost(document.length)
-            val ink = when (item.severity) {
+        val snap = snapshot ?: return@ui
+        if (version != revision || failed || snap.file !== editor.doc.file) return@ui
+        this.items = items.sortedBy { snap.byteAt(it.range.start) }
+        problems = this.items.map {
+            val color = when (it.severity) {
                 DiagnosticSeverity.Error -> Syntax.ERROR
                 DiagnosticSeverity.Warning -> Syntax.WARNING
                 else -> Syntax.KEY
             }
-            if (end > start) highlights.add(text.highlighter.addHighlight(start, end, Underline(ink)))
+            val start = snap.byteAt(it.range.start)
+            Mark(start, maxOf(start + 1, snap.byteAt(it.range.end)), color.toArgb())
         }
-        badge.text = if (problems.isEmpty()) "LSP 就绪" else "LSP · ${problems.size} 个问题"
+        badge = if (items.isEmpty()) "LSP 就绪" else "LSP · ${items.size} 个问题"
     }
 
     fun nextProblem() {
-        val item = problems.firstOrNull { text.offsetAt(it.range.start) > text.caretPosition }
-            ?: problems.firstOrNull() ?: return report("暂无诊断")
-        text.requestFocusInWindow()
-        text.caretPosition = text.offsetAt(item.range.start)
-        report(item.message)
-        showHelp(item.message)
+        if (items.isEmpty()) { editor.status = "暂无诊断"; return }
+        val i = problems.indexOfFirst { it.start > editor.doc.caret }.coerceAtLeast(0)
+        val at = problems[i].start
+        editor.doc.select(at, at)
+        editor.help = items[i].message
     }
 
-    private fun modified() {
+    fun dismiss() {
+        serial++
+        choices = emptyList()
+    }
+
+    fun accept() {
+        val item = choices.getOrNull(choice) ?: return
+        dismiss()
+        editor.doc.replaceRange(item.from, item.to, item.insert)
+    }
+
+    fun sync(feature: Feature? = null, saved: Boolean = false, debounce: Boolean = false) {
         if (closed || failed) return
-        revision++
-        help(null)
-        popup?.isVisible = false
-        if (problems.isNotEmpty()) {
-            clearMarks()
-            badge.text = "LSP 就绪"
-        }
-        debounce.restart()
-    }
-
-    override fun insertUpdate(e: DocumentEvent) = modified()
-    override fun removeUpdate(e: DocumentEvent) = modified()
-    override fun changedUpdate(e: DocumentEvent) {}
-
-    fun saved() {
-        document.removeDocumentListener(this)
-        document = text.document
-        document.addDocumentListener(this)
-        clearMarks()
-        revision++
-        flush(true)
-    }
-
-    private fun flush(saved: Boolean = false) {
-        debounce.stop()
-        if (closed || failed || sent == revision && !saved) return
-        if (document.length > 1_000_000) {
-            failed = true
+        pending?.cancel()
+        dismiss()
+        val document = editor.doc
+        val file = document.file
+        val at = document.caret
+        val token = serial
+        if (file.size > LSP_LIMIT) {
             session.close()
-            badge.text = "仅本地高亮"
-            report("文档过大，语言服务已停止")
+            error("文档超过 2 MiB，已停止向语言服务同步全文", true)
             return
         }
-        sent = revision
-        session.sync(text.text, revision, saved)
-    }
-
-    fun request(feature: Feature) {
-        flush()
-        if (failed || closed) return
-        val caret = text.caretPosition
-        val line = text.getLineOfOffset(caret)
-        val pos = Position(line, caret - text.getLineStartOffset(line))
-        val requested = revision
-        val token = ++serial
-        session.request(feature, pos) { answer -> ui {
-            if (token != serial || revision != requested || caret != text.caretPosition || !text.isShowing || !text.isEditable) return@ui
-            when (answer) {
-                is Answer.Choices -> complete(answer.items)
-                is Answer.Help -> showHelp(answer.text)
-                is Answer.Target -> {
-                    if (sameDocument(answer.uri, path)) {
-                        text.requestFocusInWindow()
-                        text.caretPosition = text.offsetAt(answer.start)
+        if (snapshot?.file !== file) {
+            problems = emptyList()
+            items = emptyList()
+        }
+        pending = scope.launch {
+            if (debounce) delay(180)
+            val snap = snapshot?.takeIf { it.file === file } ?: try {
+                withContext(Dispatchers.Default) { LanguageSnapshot(file) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error(e.message ?: "无法读取文档", true)
+                session.close()
+                return@launch
+            }
+            if (closed || editor.doc.file !== file) return@launch
+            if (snapshot !== snap || saved) {
+                snapshot = snap
+                revision++
+                if (revision == 1) session.start(snap.text, revision) else session.sync(snap.text, revision, saved)
+            }
+            if (feature == null || serial != token) return@launch
+            val index = snap.index(at)
+            session.request(feature, snap.text.positionAt(index)) { answer -> ui {
+                if (serial != token || document !== editor.doc || document.file !== file ||
+                    document.caret != at || document.locked) return@ui
+                when (answer) {
+                    is Answer.Help -> editor.help = answer.text.trim().take(16384).ifBlank { "没有可用的说明" }
+                    is Answer.Target -> if (sameDocument(answer.uri, path)) {
+                        val to = snap.byteAt(answer.start)
+                        document.select(to, to)
                     } else {
                         val target = runCatching { Path.of(URI(answer.uri)) }.getOrNull()
-                        if (target != null && target.isAbsolute && !target.toString().startsWith("\\\\")) open(target, answer.start)
-                        else report("无法打开该定义位置")
+                        if (target != null && target.isAbsolute && !target.toString().startsWith("\\\\"))
+                            editor.open(target, answer.start)
+                        else editor.status = "无法打开该定义位置"
                     }
-                }
-                Answer.Empty -> report("未找到定义")
-            }
-        } }
-    }
-
-    private fun show(menu: JPopupMenu) {
-        val rect = text.modelToView2D(text.caretPosition)?.bounds ?: return
-        popup?.isVisible = false
-        popup = menu
-        menu.show(text, rect.x, rect.y + rect.height)
-    }
-
-    private fun showHelp(value: String) {
-        if (value.isBlank()) return report("没有可用的说明")
-        help(value.trim().take(16384))
-    }
-
-    private fun complete(items: List<CompletionItem>) {
-        val at = text.caretPosition
-        val value = text.text
-        var from = at
-        while (from > 0 && value[from - 1].isJavaIdentifierPart()) from--
-        val prefix = value.substring(from, at)
-        val choices = items.asSequence()
-            .filter { (it.filterText ?: it.label).startsWith(prefix, ignoreCase = true) }
-            .sortedBy { it.sortText ?: it.label }.distinctBy { it.label }.take(14).toList()
-        if (choices.isEmpty()) return report("没有匹配的补全项")
-        val menu = JPopupMenu()
-        for (item in choices) {
-            val label = JMenuItem().apply {
-                putClientProperty("html.disable", true)
-                text = item.label.take(88)
-                addActionListener {
-                    if (!this@CodeSupport.text.isEditable || closed) return@addActionListener
-                    val edit = item.textEdit
-                    val range = edit?.left?.range ?: edit?.right?.replace
-                    val insert = edit?.left?.newText ?: edit?.right?.newText ?: item.insertText ?: item.label
-                    val field = this@CodeSupport.text
-                    val a = range?.let { field.offsetAt(it.start) } ?: from
-                    val b = range?.let { field.offsetAt(it.end) } ?: at
-                    if (a <= b) {
-                        field.replaceRange(insert, a, b)
-                        field.caretPosition = a + insert.length
-                        field.requestFocusInWindow()
+                    is Answer.Choices -> {
+                        var start = index
+                        while (start > 0 && snap.text[start - 1].isJavaIdentifierPart()) start--
+                        val prefix = snap.text.substring(start, index)
+                        choices = answer.items.asSequence().filter {
+                            (it.filterText ?: it.label).startsWith(prefix, ignoreCase = true)
+                        }.sortedBy { it.sortText ?: it.label }.distinctBy { it.label }.take(12).map { item ->
+                            val edit = item.textEdit
+                            val range = edit?.left?.range ?: edit?.right?.replace
+                            val insert = edit?.left?.newText ?: edit?.right?.newText ?: item.insertText ?: item.label
+                            Suggestion(item.label.take(88), range?.let { snap.byteAt(it.start) } ?: snap.byteAt(start),
+                                range?.let { snap.byteAt(it.end) } ?: at, insert.replace("\r\n", "\n").replace("\n", document.eol))
+                        }.filter { it.from <= it.to }.toList()
+                        choice = 0
+                        if (choices.isEmpty()) editor.status = "没有匹配的补全项"
                     }
+                    Answer.Empty -> editor.status = "未找到定义"
                 }
-            }
-            menu.add(label)
+            } }
         }
-        show(menu)
-        MenuSelectionManager.defaultManager().selectedPath = arrayOf<MenuElement>(menu, menu.getComponent(0) as JMenuItem)
     }
 
     override fun close() {
         closed = true
-        help(null)
-        debounce.stop()
-        popup?.isVisible = false
-        document.removeDocumentListener(this)
-        clearMarks()
+        pending?.cancel()
         session.close()
-    }
-}
-
-internal fun configureServers(parent: Component): Boolean {
-    val file = LanguageServers.config
-    return try {
-        val content = if (Files.exists(file)) Files.readString(file).removePrefix("\uFEFF") else "{}"
-        val area = JTextArea(content, 12, 60).apply { font = editorFont(14) }
-        val panel = JPanel(BorderLayout(0, 7)).apply {
-            add(JLabel("按语言 ID 配置本机程序和参数，未指定时自动查找 PATH。仅使用信任的程序。"), BorderLayout.NORTH)
-            add(JScrollPane(area))
-            add(JLabel(file.toString()), BorderLayout.SOUTH)
-        }
-        while (JOptionPane.showConfirmDialog(parent, panel, "语言服务器配置", JOptionPane.OK_CANCEL_OPTION,
-                JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
-            try {
-                LanguageServers.parse(area.text)
-                Files.createDirectories(file.parent)
-                Files.writeString(file, area.text)
-                return true
-            } catch (e: IllegalArgumentException) {
-                JOptionPane.showMessageDialog(parent, e.message, NAME, JOptionPane.WARNING_MESSAGE)
-            } catch (e: com.google.gson.JsonParseException) {
-                JOptionPane.showMessageDialog(parent, "JSON 格式错误，配置未保存", NAME, JOptionPane.WARNING_MESSAGE)
-            }
-        }
-        false
-    } catch (e: Exception) {
-        JOptionPane.showMessageDialog(parent, e.message, NAME, JOptionPane.ERROR_MESSAGE)
-        false
     }
 }

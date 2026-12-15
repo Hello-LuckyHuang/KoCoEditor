@@ -1,0 +1,678 @@
+package com.helloluckyhuang.mytextediter
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.input.key.Key
+import kotlinx.coroutines.*
+import kotlin.math.*
+
+internal interface LineMetrics {
+    fun xAt(row: Row, column: Int): Int
+    fun columnAt(row: Row, x: Int): Int
+}
+
+// All documents have the same byte-based selection, revision history, input queue
+// and viewport. No UI widgets or native drawing resources are owned by this model.
+internal class DocumentState(
+    private val scope: CoroutineScope, private val original: TextFile, initial: Page,
+    private val report: (String) -> Unit, private val changed: (Boolean) -> Unit,
+    initialCaret: Long = original.bom.toLong()
+) {
+    // The source page keeps file rows intact for syntax, logical columns and reflow.
+    // The displayed page can have additional rows sharing the same byte positions.
+    var sourcePage by mutableStateOf(initial, referentialEqualityPolicy())
+        private set
+    private var wrapping: WrapLayout? = null
+    private var reflow: Job? = null
+    var page by mutableStateOf(initial, referentialEqualityPolicy())
+        private set
+    var file by mutableStateOf(original)
+        private set
+    val eol = page.rows.firstOrNull { it.delimiter.isNotEmpty() }?.delimiter ?: "\r\n"
+    var caret by mutableLongStateOf(initialCaret.coerceIn(original.bom.toLong(), original.size))
+        private set
+    // A soft break has two visual caret positions but only one byte offset.
+    private var upstream by mutableStateOf(false)
+    val caretIndex: Int get() {
+        val i = page.index(caret)
+        return if (upstream && i > 0 && page.rows[i].offset == caret && page.rows[i].continued) i - 1 else i
+    }
+    private var mark by mutableLongStateOf(caret)
+    val start get() = min(caret, mark)
+    val end get() = max(caret, mark)
+    private var desiredX: Int? = null
+    var width by mutableIntStateOf(1)
+        private set
+    var height by mutableIntStateOf(1)
+        private set
+    var gutter by mutableIntStateOf(76)
+        private set
+    var heightOfRow by mutableIntStateOf(24)
+        private set
+    var horizontal by mutableIntStateOf(0)
+        private set
+    var maxHorizontal by mutableIntStateOf(0)
+        private set
+    private var cellWidth = 10
+    private var geometry by mutableStateOf<LineMetrics?>(null, referentialEqualityPolicy())
+    private val metrics get() = checkNotNull(geometry)
+    fun uses(lines: LineMetrics) = geometry === lines
+    var writeClipboard: (String) -> Unit = {}
+    var readClipboard: () -> String? = { null }
+    private var position by mutableDoubleStateOf(page.anchor.toDouble())
+    val top get() = position.toInt().coerceIn(page.rows.indices)
+    val offset get() = page.rows[top].offset
+    val pixelOffset get() = ((position - top) * heightOfRow).roundToInt()
+    private val maxPosition get() = max(0.0, page.rows.size - max(1, height).toDouble() / heightOfRow)
+    val visibleRows get() = ((height + heightOfRow - 1) / heightOfRow).coerceAtLeast(1)
+    var fraction by mutableDoubleStateOf(0.0)
+        private set
+    var extent by mutableDoubleStateOf(1.0)
+        private set
+    var animating by mutableStateOf(false)
+        private set
+    private var adjusting = false
+    var blinkKey by mutableIntStateOf(0)
+        private set
+    private var job: Job? = null
+    private var pending: Request? = null
+    private var generation = 0L
+    private var waitingForSeek = false
+    private var dragging = false
+    private var dragPosition = 0.0
+    private var dragTarget = 0L
+    private var lastSample = -1L
+    private var distance = 0.0
+    private var timeLeft = 0.0
+
+    val scrolling get() = loadingEdit || animating || waitingForSeek || job?.isActive == true
+    private var stopped = false
+    private var lastReported = -1L
+    private var lastReportTime = 0L
+    private var numbering: Job? = null
+    var firstLine by mutableStateOf(initial.firstLine)
+        private set
+
+    init {
+        if (firstLine == null) resolveLines(initial)
+    }
+
+    private suspend fun project(source: Page, snapshot: TextFile): Page {
+        while (true) {
+            val layout = wrapping ?: return source
+            val projected = withContext(Dispatchers.Default) {
+                layout.project(source, snapshot.charset) { ensureActive() }
+            }
+            if (layout === wrapping) return projected
+        }
+    }
+
+    private fun rewrap(layout: WrapLayout?) {
+        wrapping = layout
+        reflow?.cancel()
+        horizontal = 0
+        desiredX = null
+        val source = sourcePage
+        val snapshot = file
+        reflow = scope.launch {
+            val projected = project(source, snapshot)
+            if (stopped || sourcePage !== source || file !== snapshot) return@launch
+            val oldOffset = offset
+            val remainder = position - top
+            val keepCaret = loaded(caret) && caretIndex in top until top + visibleRows
+            page = projected
+            position = projected.index(oldOffset) + remainder
+            lastReported = -1
+            if (keepCaret) reveal() else refresh()
+        }
+    }
+
+    private fun showPage(source: Page, next: Page) {
+        reflow?.cancel()
+        sourcePage = source
+        numbering?.cancel()
+        page = next
+        firstLine = next.firstLine
+        if (firstLine == null) resolveLines(source)
+    }
+
+    private fun resolveLines(target: Page) {
+        val snapshot = file
+        numbering = scope.launch {
+            try {
+                val number = withContext(Dispatchers.IO) {
+                    snapshot.lineAtRow(target.rows.first().offset) { ensureActive() }
+                }
+                if (!stopped && file === snapshot && sourcePage === target) firstLine = number
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!stopped && file === snapshot && sourcePage === target) report(e.message ?: "行号计算失败")
+            }
+        }
+    }
+
+    fun resize(w: Int, h: Int, left: Int, lineHeight: Int, cell: Int, geometry: LineMetrics, layout: WrapLayout? = null) {
+        width = w
+        height = h
+        gutter = left
+        heightOfRow = lineHeight
+        cellWidth = cell
+        this.geometry = geometry
+        if (layout != wrapping) rewrap(layout)
+        lastReported = -1
+        refresh()
+        drain()
+    }
+
+    fun scrollX(to: Int) { horizontal = to.coerceIn(0, maxHorizontal) }
+
+    fun autoSelect(up: Boolean, steps: Int) {
+        if (!loadingEdit) navigate(if (up) Key.DirectionUp else Key.DirectionDown, true, false, steps)
+    }
+
+    fun place(x: Int, y: Int, extend: Boolean, clicks: Int) {
+        if (locked || stopped || loadingEdit) return
+        halt()
+        val row = page.rows[(top + (y.coerceIn(0, max(0, height - 1)) + pixelOffset) / heightOfRow)
+            .coerceIn(page.rows.indices)]
+        if (!row.editable) return invalidRow()
+        val column = metrics.columnAt(row, x - gutter + horizontal)
+        val at = row.atColumn(column, file.charset)
+        val original = sourcePage.rows[sourcePage.index(row.offset)]
+        desiredX = null
+        if (clicks >= 3 || x < gutter - 6 && !extend) {
+            mark = original.offset
+            move(original.end, true)
+        } else if (clicks == 2 && original.text.isNotEmpty()) {
+            val words = java.text.BreakIterator.getWordInstance()
+            words.setText(original.text)
+            val i = min(original.column(at, file.charset), original.text.lastIndex)
+            mark = original.atColumn(words.preceding(i + 1), file.charset)
+            move(original.atColumn(words.following(i), file.charset), true)
+        } else move(at, extend, false, column == row.text.length)
+    }
+
+    private fun invalidRow() = report("当前行包含无效编码或二进制内容，无法在行内编辑")
+
+    private fun resetBlink() { blinkKey++ }
+
+    // Serialize input only while a new caret window is being read. Scroll samples
+    // can be superseded. Edits, keyboard commands and save must remain ordered.
+    private val commands = ArrayDeque<() -> Unit>()
+    private var loadingEdit = false
+    private var editingJob: Job? = null
+    var locked by mutableStateOf(false)
+        private set
+    private var draining = false
+
+    fun lock(value: Boolean) {
+        locked = value
+        if (value) {
+            halt()
+        }
+    }
+
+    fun enqueue(command: () -> Unit) {
+        if (locked || stopped) return
+        commands.addLast(command)
+        drain()
+    }
+
+    private fun drain() {
+        if (draining || geometry == null) return
+        draining = true
+        try {
+            while (!loadingEdit && !locked && !stopped && commands.isNotEmpty()) commands.removeFirst()()
+        } finally { draining = false }
+    }
+
+    fun loaded(at: Long) = at >= page.rows.first().offset &&
+        (at < page.rows.last().end || page.rows.last().end == file.size && at <= file.size)
+
+    private fun readCaret(at: Long, resume: (() -> Unit)? = null) {
+        halt()
+        val oldOffset = offset
+        val fraction = position - top
+        val snapshot = file
+        loadingEdit = true
+        editingJob = scope.launch {
+            try {
+                val source = withContext(Dispatchers.IO) { snapshot.editorPage(at) }
+                val fresh = project(source, snapshot)
+                if (stopped) return@launch
+                val i = fresh.index(oldOffset)
+                showPage(source, fresh)
+                position = if (oldOffset in fresh.rows.first().offset..fresh.rows.last().end) i + fraction
+                    else max(0.0, fresh.index(at) - visibleRows / 2.0)
+                loadingEdit = false
+                reveal()
+                if (resume != null) commands.addFirst(resume)
+                drain()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                commands.clear()
+                loadingEdit = false
+                report(e.message ?: "读取失败")
+            }
+        }
+    }
+
+    private fun reveal() {
+        val index = caretIndex
+        val rows = max(1.0, height.toDouble() / heightOfRow)
+        position = position.coerceIn(index + 1 - rows, index.toDouble())
+        val row = page.rows[index]
+        val x = metrics.xAt(row, row.column(caret, file.charset))
+        val width = max(1, this.width - gutter - 12)
+        val left = horizontal.coerceIn(max(0, x - width), x)
+        horizontal = if (wrapping == null) left else 0
+        lastReported = -1
+        refresh()
+        resetBlink()
+    }
+
+    private fun move(to: Long, extend: Boolean, show: Boolean = true, atEnd: Boolean = false) {
+        halt()
+        upstream = atEnd
+        caret = to
+        if (!extend) mark = to
+        if (!loaded(to)) readCaret(to)
+        else if (show) reveal() else {
+            lastReported = -1
+            refresh()
+            resetBlink()
+        }
+    }
+
+    fun select(from: Long, to: Long) = enqueue {
+        mark = from
+        desiredX = null
+        move(to, true)
+    }
+
+    fun selectAll() = enqueue {
+        mark = file.bom.toLong()
+        desiredX = null
+        move(file.size, true)
+    }
+
+    private fun atCaret(action: (Row, Int) -> Unit) {
+        val index = page.index(caret)
+        val row = page.rows[index]
+        if (!loaded(caret) || sourcePage.index(caret) != sourcePage.anchor && (index < visibleRows && page.rows.first().offset > file.bom ||
+            index + visibleRows >= page.rows.size && page.rows.last().end < file.size)) {
+            readCaret(caret) { atCaret(action) }
+        } else if (row.editable) action(row, index) else invalidRow()
+    }
+
+    private fun adjacent(row: Row, i: Int, backwards: Boolean, word: Boolean = false): Long {
+        val col = row.column(caret, file.charset)
+        if (backwards && col == 0) {
+            val prev = page.rows.getOrNull(i - 1) ?: return caret
+            if (!prev.editable) { invalidRow(); return caret }
+            val end = if (!row.continued || prev.text.isEmpty()) prev.text.length
+                else prev.text.offsetByCodePoints(prev.text.length, -1)
+            return prev.atColumn(end, file.charset)
+        }
+        if (!backwards && col == row.text.length) return row.end
+        val next = if (word) {
+            val words = java.text.BreakIterator.getWordInstance()
+            words.setText(row.text)
+            if (backwards) words.preceding(col) else words.following(col)
+        } else row.text.offsetByCodePoints(col, if (backwards) -1 else 1)
+        return row.atColumn(next, file.charset)
+    }
+
+    internal fun navigate(key: Key, extend: Boolean, ctrl: Boolean, steps: Int = 1) = enqueue {
+        if (ctrl && (key == Key.MoveHome || key == Key.MoveEnd)) {
+            desiredX = null
+            move(if (key == Key.MoveHome) file.bom.toLong() else file.size, extend)
+            return@enqueue
+        }
+        atCaret { current, index ->
+            val i = caretIndex
+            val row = page.rows[i]
+            val to = when (key) {
+                Key.MoveHome -> row.offset
+                Key.MoveEnd -> row.atColumn(row.text.length, file.charset)
+                Key.DirectionLeft -> if (!extend && start < end) start else adjacent(current, index, true, ctrl)
+                Key.DirectionRight -> if (!extend && start < end) end else adjacent(current, index, false, ctrl)
+                else -> {
+                    val dx = desiredX ?: metrics.xAt(row, row.column(caret, file.charset))
+                    desiredX = dx
+                    val lines = when (key) {
+                        Key.DirectionUp -> -steps
+                        Key.DirectionDown -> steps
+                        Key.PageUp -> 1 - visibleRows
+                        else -> visibleRows - 1
+                    }
+                    val target = page.rows[(i + lines).coerceIn(page.rows.indices)]
+                    if (!target.editable) return@atCaret invalidRow()
+                    val column = metrics.columnAt(target, dx)
+                    move(target.atColumn(column, file.charset), extend, atEnd = column == target.text.length)
+                    return@atCaret
+                }
+            }
+            desiredX = null
+            move(to, extend, atEnd = key == Key.MoveEnd)
+        }
+    }
+
+    private data class Revision(val file: TextFile, val caret: Long, val mark: Long)
+    private fun state() = Revision(file, caret, mark)
+    private val undoStack = ArrayDeque<Revision>()
+    private val redoStack = ArrayDeque<Revision>()
+
+    private fun applyState(revision: Revision) {
+        numbering?.cancel()
+        reflow?.cancel()
+        file = revision.file
+        upstream = false
+        caret = revision.caret
+        mark = revision.mark
+        desiredX = null
+        changed(file !== original)
+        readCaret(caret)
+    }
+
+    fun undo() = enqueue {
+        if (undoStack.isNotEmpty()) {
+            redoStack.addLast(state())
+            applyState(undoStack.removeLast())
+        }
+    }
+
+    fun redo() = enqueue {
+        if (redoStack.isNotEmpty()) {
+            undoStack.addLast(state())
+            applyState(redoStack.removeLast())
+        }
+    }
+
+    private fun replace(from: Long, to: Long, value: String) {
+        if (from == to && value.isEmpty()) return
+        val updated = try {
+            file.replace(from, to, value)
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            report("无法使用当前编码写入这些字符")
+            return
+        }
+        val after = to + (updated.size - file.size)
+        if (undoStack.size >= 1000) undoStack.removeFirst()
+        undoStack.addLast(state())
+        redoStack.clear()
+        applyState(Revision(updated, after, after))
+    }
+
+    fun insert(value: String) = enqueue { insertNow(value) }
+
+    private fun insertNow(value: String) {
+        val normalized = if ('\n' in value || '\r' in value)
+            value.replace("\r\n", "\n").replace('\r', '\n').replace("\n", eol) else value
+        if (start < end) replace(start, end, normalized)
+        else atCaret { _, _ -> replace(caret, caret, normalized) }
+    }
+
+    fun erase(backwards: Boolean) = enqueue {
+        if (start < end) replace(start, end, "")
+        else atCaret { row, i ->
+            val other = adjacent(row, i, backwards)
+            replace(min(caret, other), max(caret, other), "")
+        }
+    }
+
+    fun copySelection() = clipboard(false)
+    fun cut() = clipboard(true)
+    private fun clipboard(cut: Boolean) = enqueue {
+        if (start == end) return@enqueue
+        if (end - start > 32L * 1024 * 1024) {
+            report("所选内容超过 32 MiB，无法放入剪贴板")
+            return@enqueue
+        }
+        val before = state()
+        val from = start
+        val to = end
+        loadingEdit = true
+        editingJob = scope.launch {
+            try {
+                val value = withContext(Dispatchers.IO) { before.file.selectedText(from, to) }
+                writeClipboard(value)
+                loadingEdit = false
+                if (cut && !stopped && state() == before) replace(from, to, "")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                loadingEdit = false
+                report(e.message ?: "复制失败")
+            }
+            drain()
+        }
+    }
+
+    fun paste() = enqueue {
+        try { readClipboard()?.let { insertNow(it) } } catch (_: Exception) { report("无法读取剪贴板") }
+    }
+
+    fun replaceRange(from: Long, to: Long, value: String) = enqueue { replace(from, to, value) }
+
+    private fun refresh() {
+        if (stopped || locked || loadingEdit) return
+        position = position.coerceIn(0.0, maxPosition)
+        if (abs(position - round(position)) < 1e-7) position = round(position)
+        val viewportEnd = page.rows[min(top + visibleRows - 1, page.rows.lastIndex)].end
+        if (!adjusting && !dragging && !waitingForSeek) {
+            val bottom = position == maxPosition && page.rows.last().end == file.size
+            fraction = when {
+                maxPosition == 0.0 && page.rows.first().offset == file.bom.toLong() -> 0.0
+                bottom -> 1.0
+                else -> ((bytePosition() - file.bom) / max(1.0, scrollSpan)).coerceIn(0.0, 1.0)
+            }
+            extent = if (maxPosition == 0.0 && page.rows.last().end == file.size && page.rows.first().offset == file.bom.toLong())
+                1.0 else ((viewportEnd - offset).toDouble() / max(1L, file.size - file.bom)).coerceIn(0.0, 0.99)
+        }
+        maxHorizontal = if (wrapping != null) 0 else max(horizontal, page.widthUnits * cellWidth + gutter + 18 - width)
+        val now = System.nanoTime()
+        if (offset != lastReported && (!animating || now - lastReportTime >= 50_000_000)) {
+            lastReported = offset
+            lastReportTime = now
+            val percent = "%.2f".format(offset * 100.0 / max(1, file.size))
+            val selection = if (end > start) "    已选 ${end - start} B" else ""
+            val column = if (loaded(caret)) "    列 ${sourcePage.rows[sourcePage.index(caret)].column(caret, file.charset) + 1}" else ""
+            report("位置 $percent%    光标 $caret B$column$selection")
+        }
+    }
+
+    private fun bytePosition(at: Double = position): Double {
+        val index = at.toInt().coerceIn(page.rows.indices)
+        val row = page.rows[index]
+        return row.offset + (at - index) * (row.end - row.offset)
+    }
+
+    // When both endpoints are known, the thumb travels only as far as the
+    // last viewport's top edge. Otherwise seek by bytes without scanning to EOF.
+    private val scrollSpan get() = if (page.rows.first().offset == file.bom.toLong() &&
+        page.rows.last().end == file.size) bytePosition(maxPosition) - file.bom
+        else (file.size - file.bom).toDouble()
+
+    private fun animate(duration: Double) {
+        timeLeft = duration
+        animating = true
+    }
+
+    private fun halt() {
+        adjusting = false
+        animating = false
+        distance = 0.0
+        dragging = false
+        waitingForSeek = false
+        pending = null
+        generation++
+    }
+
+    fun scroll(lines: Double) {
+        if (lines == 0.0 || stopped) return
+        if (dragging) {
+            val destination = dragTarget
+            halt()
+            goTo(destination, Kind.SEEK)
+        }
+        // Reversal cancels the old momentum. Tiny touchpad deltas are retained.
+        if (lines * distance < 0) distance = 0.0
+        distance += lines
+        animate(if (abs(lines) < 1.0) 65.0 else 125.0)
+    }
+
+    fun drag(to: Double, held: Boolean) {
+        if (stopped || locked || loadingEdit) return
+        adjusting = held
+        fraction = to.coerceIn(0.0, 1.0)
+        val dest = file.bom + (fraction * scrollSpan).roundToLong()
+        if (!dragging) {
+            halt()
+            adjusting = held
+            dragging = true
+            dragPosition = bytePosition()
+            lastSample = -1
+        }
+        if ((dest - dragPosition) * (dragTarget - dragPosition) < 0) {
+            generation++
+            pending = null
+        }
+        dragTarget = dest
+        animate(if (adjusting) 60.0 else 42.0)
+    }
+
+    fun tick(frameMillis: Double) {
+        if (stopped || waitingForSeek || !animating) return
+        val dt = frameMillis.coerceIn(0.1, 32.0)
+        val remaining = max(0.0, timeLeft - dt)
+        val t = if (timeLeft > 0) remaining / timeLeft else 0.0
+        val step = 1.0 - t * t
+        timeLeft = remaining
+        if (dragging) {
+            dragPosition += (dragTarget - dragPosition) * step
+            val sample = if (t == 0.0) dragTarget else dragPosition.roundToLong()
+            if (t == 0.0) animating = false
+            if (t == 0.0 && !adjusting) {
+                dragging = false
+                generation++
+                pending = null
+                goTo(sample, Kind.SEEK)
+            } else if (sample != lastSample) {
+                lastSample = sample
+                goTo(sample, Kind.DRAG)
+            }
+            return
+        }
+
+        val direction = distance.sign
+        val old = position
+        val wanted = distance * step
+        position = (old + wanted).coerceIn(0.0, maxPosition)
+        distance -= position - old
+        val edge = if (direction > 0) position == maxPosition else position == 0.0
+        val more = if (direction > 0) page.rows.last().end < file.size else page.rows.first().offset > file.bom
+        if ((edge && !more) || abs(distance) < 1e-7) {
+            distance = 0.0
+            animating = false
+        } else if (edge) {
+            // Preserve unconsumed input while waiting for the neighbouring rows.
+            timeLeft = max(timeLeft, 65.0)
+        }
+        refresh()
+        val available = if (direction > 0) maxPosition - position else position
+        if (more && available < (maxPosition / 3).coerceIn(1.0, 96.0) && job?.isActive != true) {
+            request(Request(offset, Kind.PREFETCH, generation))
+        }
+    }
+
+    fun seek(pos: Long) {
+        if (stopped) return
+        halt()
+        goTo(pos, Kind.SEEK)
+    }
+
+    private enum class Kind { PREFETCH, DRAG, SEEK }
+    private data class Request(val offset: Long, val kind: Kind, val generation: Long)
+
+    private fun goTo(pos: Long, kind: Kind) {
+        val dest = pos.coerceIn(file.bom.toLong(), file.size)
+        val index = page.index(dest)
+        if (dest >= page.rows.first().offset && (page.rows.last().end == file.size ||
+                dest < page.rows.last().end && index + visibleRows + 1 < page.rows.size)) {
+            // An in-memory hit supersedes even a read that's already running.
+            generation++
+            pending = null
+            locate(index, dest)
+        } else {
+            waitingForSeek = kind == Kind.SEEK
+            request(Request(dest, kind, generation))
+        }
+    }
+
+    private fun locate(index: Int, dest: Long) {
+        val row = page.rows[index]
+        position = index.toDouble()
+        if (row.end > row.offset) {
+            position += (dest - row.offset).toDouble() / (row.end - row.offset)
+        }
+        refresh()
+    }
+
+    // One in-flight read plus a replaceable target. During a drag, display completed
+    // samples even if the pointer has moved on; suppress responses from older gestures.
+    private fun request(next: Request) {
+        pending = next
+        if (job?.isActive == true) return
+        job = scope.launch {
+            while (true) {
+                val read = pending ?: break
+                pending = null
+                val count = visibleRows
+                val snapshot = file
+                val source = try {
+                    withContext(Dispatchers.IO) {
+                        val dragRows = if (read.kind == Kind.DRAG) max(48, count + 8) else null
+                        snapshot.editorPage(read.offset, dragRows)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (read.generation == generation) {
+                        halt()
+                        report(e.message ?: "读取失败")
+                    }
+                    continue
+                }
+                if (read.generation != generation || stopped) continue
+                val result = project(source, snapshot)
+                if (read.generation != generation || stopped) continue
+                if (read.kind == Kind.PREFETCH) {
+                    val old = offset
+                    val i = result.index(old)
+                    if (result.rows[i].offset == old &&
+                        (i + visibleRows + 1 < result.rows.size || result.rows.last().end == file.size)) {
+                        position = i + (position - top)
+                        showPage(source, result)
+                        refresh()
+                    }
+                } else {
+                    waitingForSeek = false
+                    showPage(source, result)
+                    locate(page.index(read.offset), read.offset)
+                }
+            }
+        }
+    }
+
+    fun stop() {
+        stopped = true
+        halt()
+        commands.clear()
+        numbering?.cancel()
+        reflow?.cancel()
+        editingJob?.cancel()
+        job?.cancel()
+    }
+}

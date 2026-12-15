@@ -8,7 +8,8 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.material3.Text
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -27,14 +28,14 @@ import androidx.compose.ui.unit.sp
 
 enum class Action(val label: String) {
     New("新建"), Open("打开"), Save("保存"), SaveAs("另存为"), Find("查找"),
-    Smaller("缩小"), Larger("放大")
+    Smaller("缩小"), Larger("放大"), Settings("设置")
 }
 
 private val ink = Color(0xFF283C4A)
 private val green = Color(0xFF006955)
 
 @Composable
-fun App(busy: Boolean, zoom: Int, onPaint: (() -> Unit)?, onAction: (Action) -> Unit) {
+fun EditorToolbar(busy: Boolean, onPaint: (() -> Unit)?, onAction: (Action) -> Unit) {
     Row(Modifier.fillMaxSize().drawWithContent {
         drawContent()
         onPaint?.invoke()
@@ -60,6 +61,12 @@ fun App(busy: Boolean, zoom: Int, onPaint: (() -> Unit)?, onAction: (Action) -> 
                     fun line(x: Int, y: Int, a: Int, b: Int) =
                         drawLine(color, Offset(x*s,y*s), Offset(a*s,b*s), 1.5f*s, StrokeCap.Round)
                     when (action) {
+                        Action.Settings -> {
+                            line(1,4,3,4); line(8,4,15,4)
+                            line(1,12,8,12); line(13,12,15,12)
+                            drawCircle(color, 2.4f*s, Offset(5.5f*s,4*s), style = Stroke(1.5f*s))
+                            drawCircle(color, 2.4f*s, Offset(10.5f*s,12*s), style = Stroke(1.5f*s))
+                        }
                         Action.Find -> {
                             drawCircle(color, 5*s, Offset(6.5f*s,6.5f*s), style = Stroke(1.5f*s))
                             line(10,10,14,14)
@@ -81,7 +88,7 @@ fun App(busy: Boolean, zoom: Int, onPaint: (() -> Unit)?, onAction: (Action) -> 
                 }
                 if (action != Action.Smaller && action != Action.Larger) {
                     Spacer(Modifier.width(6.dp))
-                    Text(action.label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    BasicText(action.label, style = TextStyle(color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium))
                 }
             }
         }
@@ -92,9 +99,6 @@ fun App(busy: Boolean, zoom: Int, onPaint: (() -> Unit)?, onAction: (Action) -> 
         Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(18.dp).background(Color(0xFFCEDBDC)))
         tool(Action.Find)
         Spacer(Modifier.weight(1f))
-        Text("字号", color = ink, fontSize = 12.sp)
-        tool(Action.Smaller)
-        Text(zoom.toString(), color = ink, fontSize = 13.sp)
-        tool(Action.Larger)
+        tool(Action.Settings)
     }
 }

@@ -1,6 +1,6 @@
 package com.helloluckyhuang.mytextediter
 
-import java.awt.Color
+import androidx.compose.ui.graphics.Color
 import java.nio.file.Path
 
 internal fun languageOf(path: Path?): String = when (path?.fileName?.toString()?.substringAfterLast('.', "")?.lowercase()) {
@@ -27,8 +27,7 @@ private fun String.words() = split(' ').toSet()
 internal data class Ink(val start: Int, val end: Int, val color: Color)
 internal data class LineColors(val spans: List<Ink>, val continuation: String?)
 
-// Immutable per-window settings. The same lexer can run on Swing and on the
-// background worker which renders a new page during a scrollbar drag.
+// Immutable per-window settings for visible Skia paragraphs.
 internal class Syntax(val language: String, terms: List<String> = emptyList()) {
     private val custom = terms.filter { it.isNotEmpty() }.distinct().sortedByDescending { it.length }
     val active = language != "plaintext" || custom.isNotEmpty()
@@ -154,13 +153,13 @@ internal class Syntax(val language: String, terms: List<String> = emptyList()) {
 
     companion object {
         private val tripleQuoted = setOf("kotlin", "python", "java", "swift", "dart")
-        val KEYWORD = Color(0x7139A6)
-        val KEY = Color(0x005FA4)
-        val STRING = Color(0x08704E)
-        val NUMBER = Color(0xA74C00)
-        val COMMENT = Color(0x607D68)
-        val MATCH = Color(0xC00067)
-        val ERROR = Color(0xBD2539)
-        val WARNING = Color(0x965300)
+        val KEYWORD = Color(0xFF7139A6)
+        val KEY = Color(0xFF005FA4)
+        val STRING = Color(0xFF08704E)
+        val NUMBER = Color(0xFFA74C00)
+        val COMMENT = Color(0xFF607D68)
+        val MATCH = Color(0xFFC00067)
+        val ERROR = Color(0xFFBD2539)
+        val WARNING = Color(0xFF965300)
     }
 }

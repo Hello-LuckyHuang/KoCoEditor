@@ -17,7 +17,7 @@ class TextFileTest {
             val data = ("\uFEFF" + ("😀中a".repeat(613) + "\r\n😀\n\n").repeat(140)).toByteArray(codec)
             Files.write(path, data)
             val file = TextFile.open(path)
-            assertNull(file.smallSection())
+            assertTrue(file.page(0).rows.size < 1000)
             for (at in listOf(0, 1025, 102400, data.size/2, data.size-2, data.size)) {
                 val page = file.page(at.toLong())
                 val anchor = page.rows[page.anchor]
@@ -38,21 +38,20 @@ class TextFileTest {
         val raw = "\uFEFF头\r\n正文\r\n尾\n"
         Files.writeString(path, raw)
         val file = TextFile.open(path)
-        val section = file.section(8,16)
-        file.save(section, "改\n好\n", path)
+        file.replace(8, 16, "改\r\n好\r\n").save(path)
         assertEquals("\uFEFF头\r\n改\r\n好\r\n尾\n", Files.readString(path))
         Files.writeString(path, "external", APPEND)
-        assertFailsWith<IllegalStateException> { file.save(section, "损坏", path) }
+        assertFailsWith<IllegalStateException> { file.replace(8, 16, "损坏").save(path) }
         assertTrue(Files.readString(path).endsWith("external"))
     }
 
     @Test fun emptyAndMixedNewlines() = sample { path ->
         val file = TextFile.open(path)
-        assertEquals("", file.smallSection()!!.text)
+        assertEquals("", file.selectedText(0, file.size))
         assertEquals("", file.page(0).rows.single().text)
         val value = "a\r\nb\nc\rd"
-        val part = Section(0, value.length.toLong(), value)
-        assertEquals("a\r\nB\nc\rd", part.restore("a\nB\nc\nd"))
+        val part = TextFile.empty().replace(0, 0, value).replace(3, 4, "B")
+        assertEquals("a\r\nB\nc\rd", part.selectedText(0, part.size))
     }
 
     @Test fun byteSearchAndDenseRows() = sample { path ->
@@ -70,7 +69,7 @@ class TextFileTest {
         Files.write(path, ByteArray(400000) { -128 })
         val file = TextFile.open(path)
         assertTrue(file.page(200000).rows.all { it.text.length <= 1024 })
-        assertFailsWith<java.nio.charset.CharacterCodingException> { file.section(0,100) }
+        assertFailsWith<java.nio.charset.CharacterCodingException> { file.selectedText(0,100) }
     }
 
     @Test fun chineseLegacyEncoding() = sample { path ->
@@ -78,8 +77,19 @@ class TextFileTest {
         Files.write(path, "中文内容\r\n".toByteArray(gbk))
         val file = TextFile.open(path)
         assertEquals(gbk, file.charset)
-        file.save(file.smallSection()!!, "测试\n", path)
+        file.replace(0, file.size - 2, "测试").save(path)
         assertEquals("测试\r\n", String(Files.readAllBytes(path), gbk))
+    }
+
+    @Test fun gbkRowsAndSearchStayOnCharacterBoundaries() = sample { path ->
+        val gbk = charset("GBK")
+        val text = "a" + "丂中文".repeat(3000) + "@"
+        Files.write(path, text.toByteArray(gbk))
+        val file = TextFile.open(path)
+        assertEquals(gbk, file.charset)
+        assertEquals(text, file.page(0).rows.joinToString("") { it.text })
+        // 丂 is 0x81 0x40. The second byte must never match ASCII @.
+        assertEquals(file.size - 1, file.find("@", 0) { false })
     }
 
     @Test fun beyondTwoGiB() = sample { path ->
