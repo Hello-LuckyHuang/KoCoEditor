@@ -16,6 +16,40 @@ import kotlin.system.measureNanoTime
 import kotlin.test.*
 
 class BrowserTest {
+    @Test fun largeDocumentHighlightChangesCachedRowsOnly() {
+        val path = Files.createTempFile("mte-highlight", ".log")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Swing)
+        try {
+            Files.writeString(path, "INFO service ready\r\n".repeat(12000))
+            val file = TextFile.open(path)
+            val page = file.page(0)
+            invokeAndWait {
+                val view = Browser(scope, file, page, {}, { fail("highlight changed document") }, {})
+                view.setSize(620, 250)
+                view.doLayout()
+                view.zoom(16)
+                val image = BufferedImage(620, 250, BufferedImage.TYPE_INT_RGB)
+                fun colors(): Set<Int> {
+                    val g = image.createGraphics()
+                    view.paint(g)
+                    g.dispose()
+                    return image.getRGB(132, 0, 400, 180, null, 0, 400).toSet()
+                }
+                val original = colors()
+                assertTrue(Syntax.KEY.rgb in original)
+                assertFalse(Syntax.MATCH.rgb in original)
+                view.highlight(Syntax("log", listOf("service")))
+                assertTrue(Syntax.MATCH.rgb in colors())
+                view.highlight(Syntax("log"))
+                assertEquals(original, colors())
+                assertSame(file, view.file)
+                view.stop()
+            }
+        } finally {
+            scope.cancel()
+            Files.deleteIfExists(path)
+        }
+    }
 
     private fun Browser.wheel(rotation: Double) {
         dispatchEvent(MouseWheelEvent(this, MouseEvent.MOUSE_WHEEL, System.currentTimeMillis(), 0,

@@ -5,7 +5,7 @@ $project = Split-Path -Parent $PSScriptRoot
 if (!$NoBuild) {
     Push-Location $project
     try {
-        & .\gradlew.bat :desktopApp:createDistributable
+        & .\gradlew.bat --no-configuration-cache :desktopApp:createDistributable
         if ($LASTEXITCODE) { throw 'Gradle packaging failed.' }
         & "$PSScriptRoot\package.ps1" -Jdk25 $Jdk25
     } finally { Pop-Location }

@@ -70,9 +70,17 @@ internal class Browser(
     private var back = RowCache()
     private var lastLayout: RowLayout? = null
     private var pageFile = original
+    private var syntax = Syntax(languageOf(original.path))
+
+    fun highlight(style: Syntax) {
+        syntax = style
+        lastLayout = null
+        sheet.repaint()
+    }
 
     private data class RowLayout(
-        val width: Int, val h: Int, val font: Font, val baseline: Int, val left: Int, val dpi: Double, val document: TextFile
+        val width: Int, val h: Int, val font: Font, val baseline: Int, val left: Int, val dpi: Double,
+        val document: TextFile, val syntax: Syntax
     ) {
         private val gutter = font.deriveFont(12f)
 
@@ -88,8 +96,23 @@ internal class Browser(
             if (row.continued) g.drawString("↳", LEFT - 29, baseline)
             g.font = font
             g.clipRect(LEFT - 6, 0, width, h)
-            g.color = Color(0x1D303E)
-            g.drawString(row.text.replace("\t", "    "), LEFT - left, baseline)
+            val normal = Color(0x1D303E)
+            val text = row.text.replace("\t", "    ")
+            var at = 0
+            var x = LEFT - left
+            fun draw(to: Int, color: Color) {
+                if (to <= at) return
+                val part = text.substring(at, to)
+                g.color = color
+                g.drawString(part, x, baseline)
+                if (to < text.length) x += g.fontMetrics.stringWidth(part)
+                at = to
+            }
+            if (syntax.active) for (span in syntax.line(text).spans) {
+                draw(span.start, normal)
+                draw(span.end, span.color)
+            }
+            draw(text.length, normal)
             g.dispose()
         }
     }
@@ -143,7 +166,7 @@ internal class Browser(
             val shift = pixelOffset
             val last = min(page.rows.lastIndex, top + (height + shift - 1).coerceAtLeast(0) / h)
             val dpi = scale.scaleX
-            val layout = RowLayout(width, h, font, getFontMetrics(font).ascent + 2, horizontal.value, dpi, pageFile)
+            val layout = RowLayout(width, h, font, getFontMetrics(font).ascent + 2, horizontal.value, dpi, pageFile, syntax)
             lastLayout = layout.takeIf {
                 dpi > 0 && dpi == scale.scaleY && width.toDouble() * height * dpi * dpi <= 9_000_000
             }

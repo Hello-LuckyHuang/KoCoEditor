@@ -13,8 +13,13 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.kotlinx.coroutinesSwing)
+    implementation(libs.lsp4j)
 
     testImplementation(libs.kotlin.test)
+}
+
+tasks.test {
+    inputs.property("pythonIntegration", providers.environmentVariable("MTE_TEST_PYLSP").orElse("0"))
 }
 
 compose.desktop {

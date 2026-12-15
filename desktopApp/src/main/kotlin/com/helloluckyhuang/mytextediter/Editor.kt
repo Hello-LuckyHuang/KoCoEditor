@@ -33,6 +33,13 @@ internal class Editor(private val trace: StartupTrace? = null) : JFrame(NAME) {
     private val undo = UndoManager()
     private val status = JLabel()
     private val info = JLabel()
+    private val languageBadge = JLabel().apply {
+        foreground = Color(0x006955)
+        border = BorderFactory.createEmptyBorder(0, 8, 0, 16)
+    }
+    private var code: CodeSupport? = null
+    private var help: JPanel? = null
+    private var keywords = emptyList<String>()
     private val search = JTextField(28)
     private val result = JLabel()
     private val searchBar = JPanel(FlowLayout(FlowLayout.LEFT, 7, 4))
@@ -58,6 +65,7 @@ internal class Editor(private val trace: StartupTrace? = null) : JFrame(NAME) {
     }
 
     init {
+        status.putClientProperty("html.disable", true)
         iconImage = icon
         defaultCloseOperation = DO_NOTHING_ON_CLOSE
         addWindowListener(object : WindowAdapter() {
@@ -80,7 +88,11 @@ internal class Editor(private val trace: StartupTrace? = null) : JFrame(NAME) {
             border = BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1,0,0,0, Color(0xD5DFE2)),
                 BorderFactory.createEmptyBorder(4,12,4,12))
             add(status)
-            add(info, BorderLayout.EAST)
+            add(JPanel(BorderLayout()).apply {
+                isOpaque = false
+                add(languageBadge, BorderLayout.WEST)
+                add(info, BorderLayout.EAST)
+            }, BorderLayout.EAST)
         }, BorderLayout.SOUTH)
         searchBar.apply {
             add(JLabel("查找"))
@@ -91,8 +103,15 @@ internal class Editor(private val trace: StartupTrace? = null) : JFrame(NAME) {
             isVisible = false
         }
         search.addActionListener { findNext() }
-        rootPane.registerKeyboardAction({ hideSearch() }, KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW)
+        rootPane.registerKeyboardAction({
+            if (help != null) showHelp(null) else hideSearch()
+        }, KeyStroke.getKeyStroke("ESCAPE"), JComponent.WHEN_IN_FOCUSED_WINDOW)
         text.apply {
+            inputMap.put(KeyStroke.getKeyStroke("ctrl SPACE"), "complete")
+            inputMap.put(KeyStroke.getKeyStroke("ctrl J"), "complete")
+            actionMap.put("complete", object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent) { if (!busy) support()?.request(Feature.COMPLETE) }
+            })
             margin = Insets(8, 12, 8, 12)
             tabSize = 4
             foreground = Color(0x1D303E)
@@ -149,6 +168,7 @@ internal class Editor(private val trace: StartupTrace? = null) : JFrame(NAME) {
     }
 
     fun destroy() {
+        code?.close()
         browser?.stop()
         scope.cancel()
         dispose()
@@ -208,6 +228,113 @@ internal class Editor(private val trace: StartupTrace? = null) : JFrame(NAME) {
             command("缩小", "ctrl MINUS") { act(Action.Smaller) }
             command("恢复默认字号", "ctrl 0") { applyZoom(16) }
         })
+        add(JMenu("代码(C)").apply {
+            mnemonic = KeyEvent.VK_C
+            command("关键词高亮…", "ctrl shift K") { configureKeywords() }
+            addSeparator()
+            command("代码补全", "ctrl J") { support()?.request(Feature.COMPLETE) }
+            command("查看说明", "F1") { support()?.request(Feature.HOVER) }
+            command("转到定义", "F12") { support()?.request(Feature.DEFINITION) }
+            command("下一条诊断", "F8") { support()?.nextProblem() }
+            addSeparator()
+            add("启动或重启语言服务").addActionListener { if (!busy) { stopSupport(); support() } }
+            add("停止语言服务").addActionListener { stopSupport() }
+            add("语言服务器配置…").addActionListener {
+                if (!busy && configureServers(this@Editor) && code != null) { stopSupport(); support() }
+            }
+        })
+    }
+
+    private fun message(value: String) {
+        status.text = value.lineSequence().firstOrNull().orEmpty().take(110)
+    }
+
+    private fun stopSupport() {
+        code?.close()
+        code = null
+        languageBadge.text = when {
+            browser != null -> "仅本地高亮"
+            source == null -> ""
+            else -> "LSP 未启动"
+        }
+    }
+
+    private fun support(): CodeSupport? {
+        val path = source?.path
+        if (path == null || browser != null || text.document.length > 1_000_000) {
+            message(if (path == null) "请先保存文件以识别语言" else "大文件仅启用本地高亮")
+            return null
+        }
+        if (code?.failed == true) stopSupport()
+        focusContent()
+        return code ?: CodeSupport(path, text, languageBadge, ::message, ::showHelp) { target, position ->
+            guard {
+                work("正在打开定义…", { readDocument(target, 0) }) { data ->
+                    source = data.file
+                    install(data.section, data.doc, data.page)
+                    if (browser == null) text.caretPosition = text.offsetAt(position)
+                    else message("定义文件较大，已按需打开")
+                }
+            }
+        }.also { code = it }
+    }
+
+    private fun showHelp(value: String?) {
+        if (value == null && help == null) return
+        help?.let { center.remove(it) }
+        help = null
+        if (value != null) {
+            val area = JTextArea(value).apply {
+                isEditable = false
+                lineWrap = true
+                wrapStyleWord = true
+                margin = Insets(6, 12, 6, 12)
+                font = editorFont(14)
+                rows = (lineCount + value.length / 90).coerceIn(2, 7)
+                caretPosition = 0
+            }
+            help = JPanel(BorderLayout()).apply {
+                val header = JPanel(BorderLayout()).apply {
+                    background = Color(0xEDF3F5)
+                    border = BorderFactory.createEmptyBorder(2, 12, 2, 8)
+                    add(JLabel("语言服务"))
+                    add(JButton("关闭 (Esc)").apply { addActionListener { showHelp(null); focusContent() } }, BorderLayout.EAST)
+                }
+                add(header, BorderLayout.NORTH)
+                add(JScrollPane(area).apply { border = null })
+            }
+            center.add(help, BorderLayout.SOUTH)
+            EventQueue.invokeLater {
+                text.modelToView2D(text.caretPosition)?.let { text.scrollRectToVisible(it.bounds) }
+            }
+        }
+        center.revalidate()
+        center.repaint()
+    }
+
+    private fun highlight() {
+        val syntax = Syntax(languageOf(source?.path), keywords)
+        val view = browser
+        if (view != null) view.highlight(syntax)
+        else (text.ui as? SyntaxUI)?.updateSyntax(syntax) ?: text.setUI(SyntaxUI(syntax))
+    }
+
+    private fun configureKeywords() {
+        val field = JTextArea(keywords.joinToString("\n"), 9, 38).apply { font = editorFont(15) }
+        val panel = JPanel(BorderLayout(0, 7)).apply {
+            add(JLabel("每行一个关键词，区分大小写。清空后仅保留语法高亮。"), BorderLayout.NORTH)
+            add(JScrollPane(field))
+        }
+        if (JOptionPane.showConfirmDialog(this, panel, "当前窗口的关键词高亮", JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) return
+        val items = field.text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+        if (items.size > 64 || items.any { it.length > 256 }) {
+            message("最多 64 个关键词，每个最多 256 个字符")
+            return
+        }
+        keywords = items
+        highlight()
+        focusContent()
     }
 
     private fun undoEdit() {
@@ -265,7 +392,8 @@ internal class Editor(private val trace: StartupTrace? = null) : JFrame(NAME) {
             "\n" -> "LF"
             else -> "CR"
         }
-        info.text = "$size     $codec     $format"
+        val language = languageOf(source?.path).let { if (it == "plaintext") "纯文本" else it }
+        info.text = "$language     $size     $codec     $format"
     }
 
     private fun caretStatus() {
@@ -286,8 +414,10 @@ internal class Editor(private val trace: StartupTrace? = null) : JFrame(NAME) {
         if (error != null) JOptionPane.showMessageDialog(this, error.cause?.message ?: error.message, NAME, JOptionPane.ERROR_MESSAGE)
     }
 
-    private fun install(section: Section?, doc: PlainDocument?, page: Page?, caret: Long? = null) {
+    private fun install(section: Section?, doc: PlainDocument?, page: Page?, caret: Long? = null, saved: Boolean = false) {
+        showHelp(null)
         hideSearch()
+        if (!saved || page != null || code?.path != source?.path) stopSupport()
         search.text = ""
         browser?.stop()
         browser = null
@@ -316,6 +446,10 @@ internal class Editor(private val trace: StartupTrace? = null) : JFrame(NAME) {
             }
             center.add(pane)
             pane.viewport.viewPosition = Point()
+        }
+        highlight()
+        if (code != null) code?.saved() else {
+            languageBadge.text = if (browser != null && languageOf(source?.path) != "plaintext") "仅本地高亮" else ""
         }
         applyZoom(zoom)
         caption()
@@ -395,7 +529,7 @@ internal class Editor(private val trace: StartupTrace? = null) : JFrame(NAME) {
             readDocument(dest, section.start)
         }) {
             source = it.file
-            install(it.section, it.doc, it.page)
+            install(it.section, it.doc, it.page, saved = true)
             if (it.doc != null) text.caretPosition = minOf(caret, it.doc.length)
             after?.invoke()
         }
