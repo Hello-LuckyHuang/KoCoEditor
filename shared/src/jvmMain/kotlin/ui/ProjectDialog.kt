@@ -8,7 +8,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import com.helloluckyhuang.mytextediter.ui.components.*
@@ -18,7 +17,8 @@ import kotlinx.coroutines.*
 import java.nio.file.Path
 
 @Composable
-internal fun ProjectDialog(ws: Workspace, clone: Boolean) {
+internal fun FrameWindowScope.ProjectDialog(ws: Workspace, clone: Boolean) {
+    val exit = remember { DialogExit() }
     val name = rememberTextFieldState()
     val url = rememberTextFieldState()
     val home = ws.root?.parent ?: ws.active?.path?.parent ?: Path.of(System.getProperty("user.home"))
@@ -32,7 +32,7 @@ internal fun ProjectDialog(ws: Workspace, clone: Boolean) {
     val suggested = url.text.toString().trim().trimEnd('/').substringAfterLast('/').removeSuffix(".git")
     val folder = name.text.toString().trim().ifBlank { if (clone) suggested else "" }
     fun submit() {
-        if (busy) return
+        if (busy || exit.closing) return
         busy = true
         error = ""
         val dir = parent.text.toString().trim()
@@ -40,19 +40,14 @@ internal fun ProjectDialog(ws: Workspace, clone: Boolean) {
         scope.launch {
             try {
                 val path = createProject(dir, folder, repo)
-                ws.dismiss()
-                ws.useFolder(path)
+                exit.finish { ws.useFolder(path) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = e.message ?: "无法创建项目" }
-            finally { busy = false }
+            finally { if (!exit.closing) busy = false }
         }
     }
-    DialogWindow(onCloseRequest = ws::dismiss, title = title, resizable = false,
-        state = rememberDialogState(width = 550.dp, height = if (clone) 300.dp else 252.dp),
-        onPreviewKeyEvent = {
-            if (it.type == KeyEventType.KeyDown && it.key == Key.Escape) { ws.dismiss(); true } else false
-        }) {
-        Column(Modifier.fillMaxSize().background(Paper).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    DesktopDialog(title, 550.dp, if (clone) 290.dp else 248.dp, exit, ws::dismiss) {
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (!busy) {
                 LaunchedEffect(Unit) { focus.requestFocus() }
                 if (clone) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -77,11 +72,11 @@ internal fun ProjectDialog(ws: Workspace, clone: Boolean) {
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label(error, Modifier.weight(1f), Color(0xFFA43C36))
-                ButtonText("取消", onClick = ws::dismiss)
+                ButtonText("取消", onClick = exit::cancel)
                 if (!busy) ButtonText(if (clone) "克隆" else "创建", primary = true, onClick = ::submit)
             }
         }
-        if (browsing) {
+        if (browsing && !exit.closing) {
             val start = runCatching { Path.of(parent.text.toString()).takeIf { it.isAbsolute } }.getOrNull() ?: home
             SwingPicker(window, start, folder = true, saveName = null,
                 dismiss = { browsing = false }, failed = { error = it }) {

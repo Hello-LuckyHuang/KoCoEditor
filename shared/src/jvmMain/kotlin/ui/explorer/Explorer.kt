@@ -20,7 +20,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.*
 import com.helloluckyhuang.mytextediter.app.*
 import com.helloluckyhuang.mytextediter.ui.*
 import com.helloluckyhuang.mytextediter.ui.components.*
@@ -262,13 +261,14 @@ internal fun Explorer(ws: Workspace) {
                 val paths = remember(op) { tree.topLevel() }
                 val affected = if (trash) ws.tabsUnder(paths) else emptyList()
                 val dirty = affected.count { it.dirty || it.doc.loadingEdit || it.doc.hasPendingCommands }
-                fun close() { tree.operation = null }
-                fun submit() { close(); tree.perform(op, input.text.toString(), paths) }
-                DialogWindow(::close, title = op.label, state = rememberDialogState(width = 440.dp, height = if (trash) 218.dp else 185.dp),
-                    resizable = false, onPreviewKeyEvent = {
-                        if (it.key == Key.Escape && it.type == KeyEventType.KeyDown) { close(); true } else false
-                    }) {
-                    Column(Modifier.fillMaxSize().background(Paper).padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val exit = remember(op) { DialogExit() }
+                fun submit() {
+                    val name = input.text.toString()
+                    exit.finish { tree.perform(op, name, paths) }
+                }
+                DesktopDialog(op.label, 460.dp, if (trash) 212.dp else 172.dp, exit,
+                    onDismiss = { tree.operation = null; focus.requestFocus() }) {
+                    Column(Modifier.fillMaxSize().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (trash) {
                             Label("将选中的 ${paths.size} 项及其内容移到回收站？", bold = true)
                             Label(paths.joinToString(limit = 5) { it.name })
@@ -281,8 +281,8 @@ internal fun Explorer(ws: Workspace) {
                             Field(input, Modifier.fillMaxWidth().focusRequester(field), submit = ::submit)
                             LaunchedEffect(Unit) { field.requestFocus() }
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            ButtonText("取消", onClick = ::close)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {
+                            ButtonText("取消", onClick = exit::cancel)
                             ButtonText(if (dirty > 0) "丢弃修改并移到回收站" else op.label, primary = true, onClick = ::submit)
                         }
                     }

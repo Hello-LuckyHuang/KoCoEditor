@@ -6,7 +6,7 @@ import java.awt.Window
 import java.io.File
 import java.nio.file.Path
 import javax.swing.JFileChooser
-import javax.swing.JOptionPane
+import javax.swing.JLabel
 import javax.swing.SwingUtilities
 import javax.swing.UIManager
 
@@ -61,14 +61,8 @@ private class EditorFileChooser(start: File?, private val folder: Boolean, saveN
             else -> null
         }
         if (error != null) {
-            JOptionPane.showMessageDialog(this, error, dialogTitle, JOptionPane.WARNING_MESSAGE)
+            accessory = JLabel(error).apply { foreground = java.awt.Color(0xA43C36) }
             return
-        }
-        if (dialogType == SAVE_DIALOG && file.exists()) {
-            val options = arrayOf("覆盖", "取消")
-            val answer = JOptionPane.showOptionDialog(this, "文件“${file.name}”已存在，是否覆盖？",
-                "确认另存为", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options.last())
-            if (answer != 0) return
         }
         super.approveSelection()
     }

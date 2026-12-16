@@ -6,7 +6,6 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.focus.*
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.*
@@ -24,6 +23,10 @@ import com.helloluckyhuang.mytextediter.platform.pickSwingPath
 import kotlinx.coroutines.CancellationException
 import java.awt.Window
 import java.nio.file.Path
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun FrameWindowScope.EditorDialog(ws: Workspace, prompt: Prompt) {
@@ -52,13 +55,9 @@ internal fun FrameWindowScope.EditorDialog(ws: Workspace, prompt: Prompt) {
         is Prompt.Message -> "操作提示"
     }
     val config = prompt is Prompt.Configure
-    val state = rememberDialogState(width = if (config) 600.dp else 435.dp,
-        height = if (config) 395.dp else 200.dp)
-    DialogWindow(onCloseRequest = ws::dismiss, title = title, state = state, resizable = config,
-        onPreviewKeyEvent = {
-            if (it.key == Key.Escape && it.type == KeyEventType.KeyDown) { ws.dismiss(); true } else false
-        }) {
-        Column(Modifier.fillMaxSize().background(Paper).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+    val exit = remember(prompt) { DialogExit() }
+    DesktopDialog(title, if (config) 600.dp else 435.dp, if (config) 395.dp else 188.dp, exit, ws::dismiss) {
+        Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             when (prompt) {
                 is Prompt.Configure -> {
                     val value = rememberTextFieldState(prompt.initial)
@@ -72,9 +71,13 @@ internal fun FrameWindowScope.EditorDialog(ws: Workspace, prompt: Prompt) {
                     Label(error.ifEmpty { if (prompt.server) LanguageServers.config.toString() else "仅应用于当前窗口" },
                         color = if (error.isEmpty()) InkColor else Syntax.ERROR)
                     Actions {
-                        ButtonText("取消", onClick = ws::dismiss)
+                        ButtonText("取消", onClick = exit::cancel)
                         ButtonText("确定", primary = true) {
-                            try { editor?.applyConfig(prompt.server, value.text.toString()) }
+                            if (exit.closing) return@ButtonText
+                            try {
+                                editor?.applyConfig(prompt.server, value.text.toString())
+                                exit.cancel()
+                            }
                             catch (e: Exception) { error = e.message ?: "无法保存设置" }
                         }
                     }
@@ -86,10 +89,10 @@ internal fun FrameWindowScope.EditorDialog(ws: Workspace, prompt: Prompt) {
                         style = androidx.compose.ui.text.TextStyle(color = InkColor, fontSize = 14.sp))
                     Actions {
                         if (prompt is Prompt.Confirm) {
-                            ButtonText("不保存") { ws.dismiss(); prompt.next() }
-                            ButtonText("取消", onClick = ws::dismiss)
-                            ButtonText("保存", primary = true) { ws.dismiss(); editor?.save(after = prompt.next) }
-                        } else ButtonText("确定", primary = true, onClick = ws::dismiss)
+                            ButtonText("不保存") { exit.finish(prompt.next) }
+                            ButtonText("取消", onClick = exit::cancel)
+                            ButtonText("保存", primary = true) { exit.finish { editor?.save(after = prompt.next) } }
+                        } else ButtonText("确定", primary = true, onClick = exit::cancel)
                     }
                 }
             }
@@ -107,9 +110,33 @@ internal fun SwingPicker(
     owner: Window, start: Path?, folder: Boolean, saveName: String?,
     dismiss: () -> Unit, failed: (String) -> Unit, accept: (Path) -> Unit
 ) {
+    var overwrite by remember { mutableStateOf<Path?>(null) }
+    val target = overwrite
+    if (target != null) {
+        val exit = remember { DialogExit() }
+        DesktopDialog("确认另存为", 465.dp, 196.dp, exit, dismiss) {
+            Column(Modifier.fillMaxSize().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Label("文件已存在，是否覆盖？", bold = true)
+                androidx.compose.foundation.text.BasicText(target.toString(),
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    style = androidx.compose.ui.text.TextStyle(color = Muted, fontSize = 13.sp))
+                Actions {
+                    ButtonText("取消", onClick = exit::cancel)
+                    ButtonText("覆盖", primary = true) { exit.finish { accept(target) } }
+                }
+            }
+        }
+        return
+    }
     LaunchedEffect(Unit) {
         val result = try {
-            pickSwingPath(owner, start, folder, saveName)
+            val path = pickSwingPath(owner, start, folder, saveName)
+            if (saveName != null && path != null &&
+                withContext(Dispatchers.IO) { !Files.notExists(path, LinkOption.NOFOLLOW_LINKS) }) {
+                overwrite = path
+                return@LaunchedEffect
+            }
+            path
         } catch (e: CancellationException) { throw e }
         catch (e: LinkageError) {
             dismiss()

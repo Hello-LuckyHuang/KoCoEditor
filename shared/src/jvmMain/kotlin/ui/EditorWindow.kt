@@ -15,11 +15,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.DialogWindow
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import androidx.compose.ui.window.rememberDialogState
 import com.helloluckyhuang.mytextediter.app.Action
 import com.helloluckyhuang.mytextediter.app.CodeSupport
 import com.helloluckyhuang.mytextediter.app.Editor
@@ -189,15 +187,8 @@ internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) 
         }
         if (editor != null) key(editor.doc) { StatusBar(editor) } else Spacer(Modifier.height(4.dp))
     }
-    if (ws.changing && ws.panel == null) {
-        DialogWindow(onCloseRequest = {}, title = "工作区", resizable = false,
-            state = rememberDialogState(width = 320.dp,height = 114.dp)) {
-            Box(Modifier.fillMaxSize().background(Paper), contentAlignment = Alignment.Center) {
-                Label("正在处理文件…")
-            }
-        }
-    }
-    ws.prompt?.let { EditorDialog(ws, it) }
+    WorkspaceProgress(ws.changing && ws.panel == null)
+    ws.prompt?.let { prompt -> key(prompt) { EditorDialog(ws, prompt) } }
     ws.panel?.let { WorkspacePanel(ws, it) }
 }
 

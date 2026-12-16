@@ -405,7 +405,6 @@ internal class Editor(
             require(list.size <= 64 && list.all { it.length <= 256 }) { "最多 64 个关键词，每个最多 256 个字符" }
             keywords = list
         }
-        dismiss()
     }
 
     fun switchLanguage(id: String?) = doc.enqueue {

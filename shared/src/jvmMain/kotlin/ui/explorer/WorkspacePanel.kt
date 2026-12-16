@@ -18,7 +18,6 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.*
 import com.helloluckyhuang.mytextediter.app.*
 import com.helloluckyhuang.mytextediter.search.SearchOptions
 import com.helloluckyhuang.mytextediter.ui.*
@@ -51,6 +50,7 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
     var confirm by remember(query,value.text.toString()) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
+    val exit = remember { DialogExit() }
     fun close() {
         if (saving) return
         job?.cancel()
@@ -58,20 +58,18 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
         ws.refocus()
     }
     fun open(row: ResultRow) {
-        if (saving) return
+        if (saving || exit.closing) return
         if (row.range != null && ws.tabs.any { it.path == row.path && it.dirty }) {
             status = "该文件有未保存的修改，保存后请重新搜索"
             return
         }
         if (row.range == null) {
-            close()
-            ws.open(row.path)
+            exit.finish { ws.open(row.path) }
         } else {
             val file = results?.files?.firstOrNull { it.file.path == row.path }?.file ?: return
             scope.launch {
                 if (withContext(Dispatchers.IO) { file.unchanged() }) {
-                    close()
-                    ws.open(row.path, hit = row.range)
+                    exit.finish { ws.open(row.path, hit = row.range, expected = file) }
                 } else status = "文件已变化，请刷新搜索结果"
             }
         }
@@ -101,6 +99,7 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
         }
     }
     fun apply() {
+        if (exit.closing) return
         val data = results ?: return
         if (data.files.isEmpty() || saving) return
         if (data.truncated) { status = "结果已截断，请缩小查找范围再替换"; return }
@@ -139,13 +138,11 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
         Panel.Search -> "在文件中查找"
         Panel.Replace -> "在文件中替换"
     }
-    DialogWindow(::close, title = "$title  —  ${root.name}",
-        state = rememberDialogState(width = 782.dp,height = if (quick) 470.dp else 584.dp),
-        onPreviewKeyEvent = { event ->
+    DesktopDialog("$title  —  ${root.name}", 782.dp, if (quick) 470.dp else 584.dp, exit, ::close,
+        dismissible = !saving, preview = { event ->
             if (saving) true
             else if (event.type != KeyEventType.KeyDown || term.composition != null || value.composition != null) false
             else when (event.key) {
-                Key.Escape -> { close(); true }
                 Key.DirectionUp, Key.DirectionDown -> {
                     val n = results?.rows?.size ?: 0
                     if (n > 0) {
@@ -224,7 +221,6 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label(if (saving) "正在写入磁盘…" else status,Modifier.weight(1f),Muted)
                 if (job != null) ButtonText("停止") { job?.cancel(); job = null; status = "已停止" }
-                IconButton("x", "关闭", onClick = ::close)
             }
         }
     }
