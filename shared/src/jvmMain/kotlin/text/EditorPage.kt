@@ -1,5 +1,7 @@
 package com.helloluckyhuang.mytextediter.text
 
+import com.helloluckyhuang.mytextediter.settings.Appearance
+
 // Bound full-document syntax analysis and language server snapshots alike.
 internal const val FULL_ANALYSIS_LIMIT = 2L * 1024 * 1024
 
@@ -11,7 +13,7 @@ internal fun TextFile.editorPage(at: Long, dragRows: Int? = null): Page {
     val input = source.rows
     if (input.none { it.continued }) return source
     val whole = input.first().offset == bom.toLong() && input.last().end == size
-    val limit = if (whole) 16384L else 2048L
+    val limit = if (Appearance.current.longLines) 2L * 1024 * 1024 else if (whole) 16384L else 2048L
     val result = ArrayList<Row>()
     var anchor = 0
     var i = 0

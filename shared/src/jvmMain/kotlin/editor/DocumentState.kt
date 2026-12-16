@@ -1,7 +1,6 @@
 package com.helloluckyhuang.mytextediter.editor
 
 import androidx.compose.runtime.*
-import com.helloluckyhuang.mytextediter.language.languageOf
 import androidx.compose.ui.input.key.Key
 import com.helloluckyhuang.mytextediter.editor.analysis.Block
 import com.helloluckyhuang.mytextediter.editor.analysis.BracketGuides
@@ -11,20 +10,23 @@ import com.helloluckyhuang.mytextediter.editor.analysis.prepareEditedWord
 import com.helloluckyhuang.mytextediter.editor.analysis.visiblePage
 import com.helloluckyhuang.mytextediter.editor.layout.WrapLayout
 import com.helloluckyhuang.mytextediter.language.escapedAt
+import com.helloluckyhuang.mytextediter.language.languageOf
 import com.helloluckyhuang.mytextediter.language.partner
 import com.helloluckyhuang.mytextediter.language.quoteEnd
 import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.text.FULL_ANALYSIS_LIMIT
-import com.helloluckyhuang.mytextediter.text.Page
-import com.helloluckyhuang.mytextediter.text.Row
-import com.helloluckyhuang.mytextediter.text.TextFile
 import com.helloluckyhuang.mytextediter.text.adjacentBoundary
 import com.helloluckyhuang.mytextediter.text.atColumn
 import com.helloluckyhuang.mytextediter.text.column
-import kotlinx.coroutines.*
+import com.helloluckyhuang.mytextediter.text.FULL_ANALYSIS_LIMIT
+import com.helloluckyhuang.mytextediter.text.Page
+import com.helloluckyhuang.mytextediter.text.Row
+import com.helloluckyhuang.mytextediter.text.TAB_SIZE
+import com.helloluckyhuang.mytextediter.text.TextFile
 import kotlin.math.*
+import kotlinx.coroutines.*
 
 internal interface LineMetrics {
+    val tableWidth: Int get() = 0
     fun xAt(row: Row, column: Int): Int
     fun columnAt(row: Row, x: Int): Int
 }
@@ -46,13 +48,14 @@ internal class DocumentState(
         private set
     var file by mutableStateOf(original)
         private set
+    fun isModified(row: Row) = file !== original && file.modified(row)
     val originalEol = savedEol ?: page.rows.firstOrNull { it.delimiter.isNotEmpty() }?.delimiter ?: "\r\n"
     var eol by mutableStateOf(originalEol)
     var outputEncoding by mutableStateOf(original.encoding)
     var readOnly by mutableStateOf(false)
     var indentUnit by mutableStateOf(
         if (initial.rows.firstOrNull { it.text.startsWith('\t') || it.text.startsWith("  ") }
-                ?.text?.startsWith('\t') == true) "\t" else "    "
+                ?.text?.startsWith('\t') == true) "\t" else " ".repeat(TAB_SIZE)
     )
     var languageOverride by mutableStateOf<String?>(null)
         private set
@@ -425,6 +428,26 @@ internal class DocumentState(
         if (!loadingEdit) navigate(if (up) Key.DirectionUp else Key.DirectionDown, true, false, steps)
     }
 
+    fun hitOffset(x: Int, y: Int): Long? {
+        if (geometry == null || x < gutter || y !in 0 until height || loadingEdit) return null
+        val row = page.rows.getOrNull(top + (y + pixelOffset) / heightOfRow) ?: return null
+        if (!row.editable) return null
+        return row.atColumn(metrics.columnAt(row, x - gutter + horizontal), file.charset)
+    }
+
+    fun dropSelection(target: Long, copy: Boolean) = enqueue {
+        val from = start
+        val to = end
+        if (target in from..to || from == to || secondary.isNotEmpty()) return@enqueue
+        if (to - from > 16L * 1024 * 1024) return@enqueue report("拖动选区不能超过 16 MiB")
+        val at = if (copy || target < from) target else target - (to - from)
+        readForEdit({ original ->
+            val text = original.selectedText(from, to)
+            val base = if (copy) original else original.replace(from, to, "")
+            base.replace(at, at, text)
+        }) { updated -> commit(updated, at + (to - from), at, min(target, from), max(target, to)) }
+    }
+
     fun place(x: Int, y: Int, extend: Boolean, clicks: Int) {
         if (locked || stopped || loadingEdit) return
         halt()
@@ -657,7 +680,8 @@ internal class DocumentState(
         if (geometry == null) { commands.addFirst { reveal() }; return }
         val index = caretIndex
         val rows = max(1.0, height.toDouble() / heightOfRow)
-        position = position.coerceIn(index + 1 - rows, index.toDouble())
+        val margin = min((rows - 1) / 2, Appearance.current.scrollMargin.toIntOrNull()?.coerceIn(0, 999)?.toDouble() ?: 0.0)
+        position = position.coerceIn(index + 1 - rows + margin, index - margin)
         val row = page.rows[index]
         val x = metrics.xAt(row, row.column(caret, file.charset))
         val width = max(1, this.width - gutter - 12)
@@ -847,12 +871,12 @@ internal class DocumentState(
                 readCaret(caret, foldState.without(boundary))
                 return@atCaret
             }
-            if (!word && Appearance.current.pairs && backwards) {
+            if (!word && backwards) {
                 val original = sourcePage.rows[sourcePage.index(caret)]
                 val at = original.column(caret, file.charset)
                 val before = original.text.getOrNull(at - 1)
                 val after = original.text.getOrNull(at)
-                if (before != null && after != null && (before.partner() == after ||
+                if (before != null && after != null && pairEnabled(before) && (before.pairedEnd() == after ||
                         before.quoteEnd() == after && !original.text.escapedAt(at - 1))) {
                     replace(original.atColumn(at - 1, file.charset), original.atColumn(at + 1, file.charset), "")
                     return@atCaret
@@ -912,6 +936,22 @@ internal class DocumentState(
     fun paste() = enqueue {
         try {
             val value = readClipboard() ?: return@enqueue
+            if (file.path == null && file.size == 0L && Appearance.current.detectPaste && languageId == "plaintext") {
+                val sample = value.take(4096).trimStart()
+                val language = when {
+                    sample.startsWith("<!DOCTYPE html", true) || sample.startsWith("<html") -> "html"
+                    sample.startsWith("<?xml") -> "xml"
+                    sample.startsWith("{\"") || sample.startsWith("{\n") || sample.startsWith("[{") -> "json"
+                    sample.startsWith("def ") || sample.startsWith("#!/usr/bin/env python") -> "python"
+                    sample.startsWith("fun ") || sample.startsWith("val ") -> "kotlin"
+                    sample.startsWith("public class ") -> "java"
+                    sample.startsWith("#include") -> "cpp"
+                    sample.startsWith("# ") -> "markdown"
+                    sample.startsWith("const ") || sample.startsWith("function ") -> "javascript"
+                    else -> null
+                }
+                if (language != null) setLanguage(language)
+            }
             if (secondary.isNotEmpty()) return@enqueue editMany(value, paste = true)
             if (columnClipboard == value && loaded(start) && loaded(end) && sourcePage.index(start) == sourcePage.index(end))
                 return@enqueue pasteColumn(value, metrics)
@@ -941,7 +981,7 @@ internal class DocumentState(
             extent = if (maxPosition == 0.0 && page.rows.last().end == file.size && page.rows.first().offset == file.bom.toLong())
                 1.0 else ((viewportEnd - offset).toDouble() / max(1L, file.size - file.bom)).coerceIn(0.0, 0.99)
         }
-        maxHorizontal = if (wrapping != null) 0 else max(horizontal, page.widthUnits * cellWidth + gutter + 18 - width)
+        maxHorizontal = if (wrapping != null) 0 else max(horizontal, max(page.widthUnits, geometry?.tableWidth ?: 0) * cellWidth + gutter + 18 - width)
     }
 
     private fun bytePosition(at: Double = position): Double {
@@ -957,7 +997,7 @@ internal class DocumentState(
         else (file.size - file.bom).toDouble()
 
     private fun animate(duration: Double) {
-        timeLeft = duration
+        timeLeft = if (Appearance.current.smooth) duration else 0.0
         animating = true
     }
 

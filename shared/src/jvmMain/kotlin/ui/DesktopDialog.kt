@@ -12,6 +12,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.ui.components.*
 
 // Keep the modal barrier until the exit animation finishes. Only the first
@@ -30,19 +31,35 @@ internal class DialogExit {
 @Composable
 internal fun DesktopDialog(
     title: String?, width: Dp, height: Dp, exit: DialogExit, onDismiss: () -> Unit,
-    dismissible: Boolean = true, preview: (KeyEvent) -> Boolean = { false },
+    dismissible: Boolean = true, docked: Boolean = false, preview: (KeyEvent) -> Boolean = { false },
     content: @Composable ColumnScope.() -> Unit
 ) {
     val progress = remember { Animatable(0f) }
     val dismiss by rememberUpdatedState(onDismiss)
     val pending = exit.pending
     LaunchedEffect(pending) {
-        if (pending == null) progress.animateTo(1f, tween(145, easing = LinearOutSlowInEasing))
+        if (pending == null) progress.animateTo(1f, tween(Appearance.duration(145), easing = LinearOutSlowInEasing))
         else {
-            progress.animateTo(0f, tween(100, easing = FastOutLinearInEasing))
+            progress.animateTo(0f, tween(Appearance.duration(100), easing = FastOutLinearInEasing))
             dismiss()
             pending()
         }
+    }
+    if (docked) {
+        Column(Modifier.width(382.dp).fillMaxHeight().padding(end = 6.dp)
+            .graphicsLayer { alpha = progress.value }.controlSurface(Line, Island)
+            .onPreviewKeyEvent {
+                if (preview(it)) true
+                else if (dismissible && it.type == KeyEventType.KeyDown && it.key == Key.Escape) { exit.cancel(); true }
+                else false
+            }) {
+            Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Label(title.orEmpty(), Modifier.weight(1f), bold = true)
+                if (dismissible) IconButton("x", "关闭", onClick = exit::cancel)
+            }
+            content()
+        }
+        return
     }
     Dialog(onDismissRequest = { if (dismissible) exit.cancel() }, properties = DialogProperties(
         usePlatformDefaultWidth = false, scrimColor = Color(0x330C1721), animateTransition = false,
@@ -54,7 +71,7 @@ internal fun DesktopDialog(
                 scaleX = 0.98f + 0.02f * alpha
                 scaleY = scaleX
                 translationY = -8.dp.toPx() * (1f - alpha)
-            }.shadow(10.dp, Island).controlSurface(Color.White, Island, Line)
+            }.shadow(10.dp, Island).controlSurface(Surface, Island, Line)
             .onPreviewKeyEvent {
                 when {
                     exit.closing -> true

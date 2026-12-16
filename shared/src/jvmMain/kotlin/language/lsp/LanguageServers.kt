@@ -2,6 +2,7 @@ package com.helloluckyhuang.mytextediter.language.lsp
 
 import com.google.gson.JsonParser
 import com.helloluckyhuang.mytextediter.app.NAME
+import com.helloluckyhuang.mytextediter.text.atomicWrite
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.isRegularFile
@@ -14,7 +15,20 @@ internal object LanguageServers {
     fun parse(value: String): Map<String, List<String>> {
         val json = JsonParser.parseString(value)
         require(json.isJsonObject) { "配置应为 JSON 对象" }
-        return json.asJsonObject.entrySet().associate { (language, args) ->
+        val projects = json.asJsonObject.get("projects")
+        if (projects != null) for ((path, map) in projects.asJsonObject.entrySet()) {
+            require(Path.of(path).isAbsolute && map.isJsonObject && map.asJsonObject.entrySet().all {
+                it.value.isJsonPrimitive && it.value.asJsonPrimitive.isString
+            }) { "projects 仅允许项目绝对路径和语言到服务器名称的映射" }
+        }
+        return json.asJsonObject.entrySet().filter { it.key != "projects" }.associate { (language, value) ->
+            val args = if (value.isJsonObject) {
+                val env = value.asJsonObject.get("env")
+                require(env == null || env.isJsonObject && env.asJsonObject.entrySet().all {
+                    it.value.isJsonPrimitive && it.value.asJsonPrimitive.isString
+                }) { "env 应为字符串键值对" }
+                value.asJsonObject.get("command") ?: error("缺少 command")
+            } else value
             require(args.isJsonArray && args.asJsonArray.all { it.isJsonPrimitive && it.asJsonPrimitive.isString }) {
                 "$language 需要使用字符串数组"
             }
@@ -24,6 +38,25 @@ internal object LanguageServers {
             }
             language to command
         }
+    }
+
+    fun save(value: String) {
+        parse(value)
+        Files.createDirectories(config.parent)
+        atomicWrite(config) { channel ->
+            val data = java.nio.ByteBuffer.wrap(value.toByteArray())
+            while (data.hasRemaining()) channel.write(data)
+        }
+    }
+
+    fun options(path: Path, language: String): Pair<String, com.google.gson.JsonObject> {
+        val empty = com.google.gson.JsonObject()
+        if (!Files.isRegularFile(config)) return language to empty
+        val root = JsonParser.parseString(Files.readString(config).removePrefix("\uFEFF")).asJsonObject
+        val projects = root.getAsJsonObject("projects")
+        val id = projects?.entrySet()?.filter { path.startsWith(Path.of(it.key)) && it.value.asJsonObject.has(language) }
+            ?.maxByOrNull { Path.of(it.key).nameCount }?.value?.asJsonObject?.get(language)?.asString ?: language
+        return id to (root.get(id)?.takeIf { it.isJsonObject }?.asJsonObject ?: empty)
     }
 
     fun command(language: String): List<String>? {

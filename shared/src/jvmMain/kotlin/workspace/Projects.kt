@@ -1,28 +1,32 @@
 package com.helloluckyhuang.mytextediter.workspace
 
+import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.text.atomicWrite
-import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.*
 import java.util.Properties
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 // No disk lookup on cold start. Merge updates from independent Explorer launches.
-internal object ProjectHistory {
+internal val ProjectHistory = History("recent-projects")
+internal val FileHistory = History("recent-files")
+
+internal class History(private val name: String) {
     private val mutex = Mutex()
-    private val file = sessionFile.resolveSibling("recent-projects.txt")
+    private val file = sessionFile.resolveSibling("$name.txt")
 
     private fun read(): List<Path> {
         if (Files.exists(file)) return Files.readAllLines(file).mapNotNull { line ->
             runCatching { Path.of(line).takeIf { it.isAbsolute } }.getOrNull()
         }.distinct().take(30)
-        if (!Files.exists(sessionFile)) return emptyList()
+        if (name != "recent-projects" || !Files.exists(sessionFile)) return emptyList()
         val session = Properties()
         Files.newInputStream(sessionFile).use { session.load(it) }
-        return listOfNotNull(session.getProperty("root")?.let { Path.of(it) })
+        return listOfNotNull(session.getProperty("root")?.takeIf { it.isNotBlank() }?.let { Path.of(it) })
     }
 
     suspend fun recent() = mutex.withLock { withContext(Dispatchers.IO) { read() } }
@@ -30,7 +34,7 @@ internal object ProjectHistory {
     suspend fun record(path: Path, remove: Boolean = false): List<Path> = mutex.withLock {
         withContext(Dispatchers.IO) {
             Files.createDirectories(file.parent)
-            FileChannel.open(file.resolveSibling("recent-projects.lock"), StandardOpenOption.CREATE,
+            FileChannel.open(file.resolveSibling("$name.lock"), StandardOpenOption.CREATE,
                 StandardOpenOption.WRITE).use { channel ->
                 channel.lock().use {
                     val paths = read().filterNot { it == path }
@@ -65,6 +69,7 @@ internal suspend fun createProject(parent: String, name: String, repository: Str
         val builder = ProcessBuilder(git.toString(), "clone", "--", repository, target.toString())
             .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
         builder.environment()["GIT_TERMINAL_PROMPT"] = "0"
+        if (Appearance.current.proxy == "直连") builder.command().addAll(1, listOf("-c", "http.proxy="))
         val process = builder.start()
         try {
             process.outputStream.close()

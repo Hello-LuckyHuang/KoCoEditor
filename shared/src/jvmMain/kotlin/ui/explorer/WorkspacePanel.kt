@@ -20,21 +20,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import com.helloluckyhuang.mytextediter.app.*
 import com.helloluckyhuang.mytextediter.search.SearchOptions
+import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.ui.*
 import com.helloluckyhuang.mytextediter.ui.components.*
 import com.helloluckyhuang.mytextediter.workspace.*
-import kotlinx.coroutines.*
 import kotlin.io.path.name
+import kotlinx.coroutines.*
 
 @Composable
-internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
+internal fun WorkspacePanel(ws: Workspace, mode: Panel, docked: Boolean = false) {
     val root = ws.root ?: return
     val quick = mode == Panel.Quick
     val replace = mode == Panel.Replace
     val term = rememberTextFieldState()
     val value = rememberTextFieldState()
     val include = rememberTextFieldState()
-    val exclude = rememberTextFieldState("build,node_modules,.gradle,.idea")
+    val exclude = rememberTextFieldState(Appearance.current.exclusions)
     var regex by remember { mutableStateOf(false) }
     var exact by remember { mutableStateOf(false) }
     var word by remember { mutableStateOf(false) }
@@ -139,7 +140,7 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
         Panel.Replace -> "在文件中替换"
     }
     DesktopDialog("$title  —  ${root.name}", 782.dp, if (quick) 470.dp else 584.dp, exit, ::close,
-        dismissible = !saving, preview = { event ->
+        docked = docked, dismissible = !saving, preview = { event ->
             if (saving) true
             else if (event.type != KeyEventType.KeyDown || term.composition != null || value.composition != null) false
             else when (event.key) {
@@ -175,7 +176,7 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
                     Field(include,Modifier.weight(1f))
                     Label("排除")
                     Field(exclude,Modifier.weight(1f))
-                    Label("逗号分隔",color = Muted)
+                    if (!docked) Label("逗号分隔",color = Muted)
                 }
                 if (replace) Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Label("替换")
@@ -185,7 +186,7 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
                 if (confirm) Label("即将修改 ${results?.files?.size} 个文件。写入后无法在编辑器中撤销。",color = Color(0xFFAC4323),bold = true)
             }
             val rows = results?.rows.orEmpty()
-            Box(Modifier.fillMaxWidth().weight(1f).clip(Island).background(Color.White)) {
+            Box(Modifier.fillMaxWidth().weight(1f).clip(Island).background(Surface)) {
                 LazyColumn(Modifier.fillMaxSize().padding(end = 12.dp),state = list) {
                     itemsIndexed(rows) { i,row ->
                         Column(Modifier.padding(horizontal = 3.dp)) {
@@ -207,7 +208,7 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
                                 } else {
                                     val text = buildAnnotatedString {
                                         append(row.snippet)
-                                        if (!row.highlight.isEmpty()) addStyle(SpanStyle(background = Color(0xFFFFDB8C)),
+                                        if (!row.highlight.isEmpty()) addStyle(SpanStyle(background = tone(Color(0xFFFFDB8C), 0xFF795429)),
                                             row.highlight.first,row.highlight.last+1)
                                     }
                                     BasicText(text,style = TextStyle(color = InkColor,fontSize = 13.sp),maxLines = 1,overflow = TextOverflow.Ellipsis)

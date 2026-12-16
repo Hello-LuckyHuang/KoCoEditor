@@ -2,12 +2,13 @@ package com.helloluckyhuang.mytextediter.workspace
 
 import androidx.compose.runtime.*
 import com.helloluckyhuang.mytextediter.app.loadDocument
-import kotlinx.coroutines.*
+import com.helloluckyhuang.mytextediter.settings.Appearance
 import java.nio.file.*
 import java.nio.file.attribute.BasicFileAttributes
 import kotlin.io.path.name
+import kotlinx.coroutines.*
 
-internal data class Node(val path: Path, val directory: Boolean, val depth: Int)
+internal data class Node(val path: Path, val directory: Boolean, val depth: Int, val bytes: Long = 0, val modified: Long = 0, val label: String = path.name)
 internal enum class Operation(val label: String) {
     File("新建文件"), Folder("新建文件夹"), Rename("重命名"), Trash("移到回收站")
 }
@@ -66,12 +67,27 @@ internal class FileTree(private val ws: Workspace) {
                 val entries = withContext(Dispatchers.IO) {
                     require(dir.toRealPath() == dir && dir.startsWith(base)) { "不展开链接目录" }
                     val level = dir.nameCount - base.nameCount
+                    val prefs = Appearance.current
+                    val excluded = prefs.exclusions.split(',').map { it.trim() }.filter { it.isNotEmpty() }.map { Rule(base, it) }
+                    val byName = String.CASE_INSENSITIVE_ORDER
+                    val order = compareByDescending<Node> { it.directory }
+                    val sorted = when (prefs.sorting) {
+                        "修改时间" -> order.thenByDescending { it.modified }
+                        "大小" -> order.thenByDescending { it.bytes }
+                        "扩展名" -> order.thenBy(byName) { it.path.name.substringAfterLast('.', "") }
+                        else -> order
+                    }
                     Files.newDirectoryStream(dir).use { stream ->
                         stream.mapNotNull { p ->
                             ensureActive()
                             if (!showAll && (p.name.startsWith('.') || runCatching { Files.isHidden(p) }.getOrDefault(false))) null
-                            else Node(p, Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(p), level)
-                        }.sortedWith(compareByDescending<Node> { it.directory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.path.name })
+                            else {
+                                val attr = runCatching { Files.readAttributes(p, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }.getOrNull()
+                                val folder = attr?.isDirectory == true && !attr.isSymbolicLink
+                                if (excluded.lastOrNull { it.matches(p, folder) }?.negated == false) null
+                                else Node(p, folder, level, attr?.size() ?: 0, attr?.lastModifiedTime()?.toMillis() ?: 0)
+                            }
+                        }.sortedWith(sorted.thenBy(byName) { it.path.name })
                     }
                 }
                 val removed = children[dir].orEmpty().map { it.path }.toSet() - entries.map { it.path }.toSet()

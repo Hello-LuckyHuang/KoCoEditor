@@ -1,8 +1,20 @@
 package com.helloluckyhuang.mytextediter.language
 
+import com.helloluckyhuang.mytextediter.settings.Appearance
 import java.nio.file.Path
 
-internal fun languageOf(path: Path?): String = when (path?.fileName?.toString()?.substringAfterLast('.', "")?.lowercase()) {
+internal fun languageOf(path: Path?): String {
+    val settings = Appearance.current
+    if (path == null) return settings.defaultLanguage.takeUnless { it == "纯文本" } ?: "plaintext"
+    val ext = path.fileName?.toString()?.substringAfterLast('.', "")?.lowercase()
+    settings.extensions.split(',').forEach { mapping ->
+        if ('=' in mapping && mapping.substringBefore('=').trim().removePrefix(".").lowercase() == ext)
+            return mapping.substringAfter('=').trim().lowercase()
+    }
+    return detect(path)
+}
+
+private fun detect(path: Path?): String = when (path?.fileName?.toString()?.substringAfterLast('.', "")?.lowercase()) {
     "kt", "kts" -> "kotlin"
     "py", "pyi", "pyw" -> "python"
     "js", "mjs", "cjs" -> "javascript"

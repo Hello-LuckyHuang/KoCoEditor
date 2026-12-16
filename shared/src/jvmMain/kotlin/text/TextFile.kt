@@ -1,15 +1,15 @@
 package com.helloluckyhuang.mytextediter.text
 
 import java.nio.ByteBuffer
-import java.nio.CharBuffer
 import java.nio.channels.FileChannel
+import java.nio.CharBuffer
 import java.nio.charset.Charset
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.*
 import java.nio.file.StandardOpenOption.*
-import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.FileTime
 import kotlin.math.min
 
 private const val RADIUS = 96 * 1024
@@ -115,6 +115,7 @@ internal class TextFile private constructor(
         }
     }
 
+    val identity get() = stamp?.toString().orEmpty()
     fun unchanged() = path?.let { runCatching { it.stamp() == stamp }.getOrDefault(false) } ?: true
 
     private fun verify() = check(path == null || path.stamp() == stamp) { "文件已被其他程序修改，请重新打开" }
@@ -142,10 +143,12 @@ internal class TextFile private constructor(
         return charset.newDecoder().decode(ByteBuffer.wrap(read(start, (end - start).toInt()))).toString()
     }
 
+    fun modified(row: Row) = root?.modified(row.offset, row.end) ?: true
+
     val encoding get() = Encoding(charset, bom)
 
-    fun saveAs(output: Path, format: Encoding, newline: String?, caret: Long): Long {
-        if (format == encoding && newline == null) {
+    fun saveAs(output: Path, format: Encoding, newline: String?, caret: Long, options: SaveOptions = SaveOptions()): Long {
+        if (format == encoding && newline == null && !options.active) {
             save(output)
             return caret
         }
@@ -154,7 +157,7 @@ internal class TextFile private constructor(
         atomicWrite(output) { dest ->
             channel().use { source ->
                 try {
-                    mapped = transcode(root, source, dest, this, format, newline, caret)
+                    mapped = transcode(root, source, dest, this, format, newline, caret, options)
                 } catch (e: java.nio.charset.CharacterCodingException) {
                     throw java.io.IOException("无法无损转换到 ${format.label}，原文件未修改", e)
                 }

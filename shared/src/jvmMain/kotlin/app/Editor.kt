@@ -5,31 +5,33 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.input.key.*
 import com.helloluckyhuang.mytextediter.editor.DocumentState
 import com.helloluckyhuang.mytextediter.editor.LineAction
-import com.helloluckyhuang.mytextediter.editor.Span
-import com.helloluckyhuang.mytextediter.editor.Transform
 import com.helloluckyhuang.mytextediter.editor.lines
 import com.helloluckyhuang.mytextediter.editor.selectOccurrences
+import com.helloluckyhuang.mytextediter.editor.Span
 import com.helloluckyhuang.mytextediter.editor.transform
+import com.helloluckyhuang.mytextediter.editor.Transform
 import com.helloluckyhuang.mytextediter.language.lsp.Feature
 import com.helloluckyhuang.mytextediter.language.lsp.LanguageServers
 import com.helloluckyhuang.mytextediter.language.lsp.LanguageSnapshot
+import com.helloluckyhuang.mytextediter.search.scan
 import com.helloluckyhuang.mytextediter.search.SearchAction
 import com.helloluckyhuang.mytextediter.search.SearchOptions
-import com.helloluckyhuang.mytextediter.search.scan
 import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.settings.MAX_SIZE
 import com.helloluckyhuang.mytextediter.settings.MIN_SIZE
-import com.helloluckyhuang.mytextediter.text.FULL_ANALYSIS_LIMIT
-import com.helloluckyhuang.mytextediter.text.Page
-import com.helloluckyhuang.mytextediter.text.TextFile
 import com.helloluckyhuang.mytextediter.text.atColumn
+import com.helloluckyhuang.mytextediter.text.beforeSave
 import com.helloluckyhuang.mytextediter.text.column
 import com.helloluckyhuang.mytextediter.text.editorPage
+import com.helloluckyhuang.mytextediter.text.FULL_ANALYSIS_LIMIT
+import com.helloluckyhuang.mytextediter.text.Page
+import com.helloluckyhuang.mytextediter.text.saveOptions
+import com.helloluckyhuang.mytextediter.text.TextFile
 import com.helloluckyhuang.mytextediter.workspace.Workspace
-import kotlinx.coroutines.*
-import org.eclipse.lsp4j.Position
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlinx.coroutines.*
+import org.eclipse.lsp4j.Position
 
 internal data class Loaded(val file: TextFile, val page: Page, val caret: Long, val error: String? = null)
 internal fun loadDocument(path: Path?, at: Long = 0, cursor: Long? = null): Loaded {
@@ -44,6 +46,8 @@ internal sealed interface Prompt {
     data class Palette(val mode: PaletteMode) : Prompt
     data class Project(val clone: Boolean) : Prompt
     data class Message(val text: String) : Prompt
+    data class Folder(val path: Path, val dropping: Boolean, val nextFolder: (String) -> Unit) : Prompt
+    data class Exit(val next: () -> Unit) : Prompt
     data class Confirm(val next: () -> Unit) : Prompt
     data class Choose(val save: Boolean, val folder: Boolean = false, val accept: (Path) -> Unit) : Prompt
     data class Configure(val server: Boolean, val initial: String) : Prompt
@@ -52,12 +56,27 @@ internal sealed interface Prompt {
 internal class Editor(
     private val scope: CoroutineScope, initial: Loaded, val workspace: Workspace
 ) {
+    var request: Job? = null
+    var responseEditor by mutableStateOf<Editor?>(null)
+    var virtualName: String? = null
+    var preview by mutableStateOf(false)
+    var lastUsed = System.nanoTime()
     var pinned by mutableStateOf(false)
     var external by mutableStateOf(false)
     private var temporarySize by mutableStateOf<Int?>(null)
     val zoom get() = temporarySize ?: Appearance.current.size
     fun resetZoom() { temporarySize = null }
     var busy by mutableStateOf(false)
+    var draftPath: Path? = null
+    fun restoreDirty(path: Path) {
+        draftPath = path
+        contentDirty = true
+    }
+    fun clearDraft() {
+        val backup = draftPath ?: return
+        if (runCatching { Files.deleteIfExists(backup) }.isSuccess) draftPath = null
+        else status = "草稿未能清除：$backup"
+    }
     private var contentDirty by mutableStateOf(false)
     val dirty get() = contentDirty || doc.outputEncoding != doc.file.encoding || doc.eol != doc.originalEol
     var status by mutableStateOf("")
@@ -98,11 +117,12 @@ internal class Editor(
     var doc by mutableStateOf(create(initial))
         private set
     val path get() = doc.file.path
-    val title get() = (if (dirty) "* " else "") + (path?.toString() ?: "未命名") + "  —  " + NAME
+    val title get() = (if (dirty) "* " else "") + (path?.toString() ?: virtualName ?: "未命名") + "  —  " + NAME
 
     private fun create(data: Loaded, savedEol: String? = null) = DocumentState(scope, data.file, data.page,
         { if (!busy) status = it }, { edited ->
-            contentDirty = edited
+            if (edited) preview = false
+            contentDirty = edited || draftPath != null
             searchJob?.cancel()
             previous = ""
             result = ""
@@ -111,12 +131,21 @@ internal class Editor(
         }, data.caret, savedEol)
 
     fun dispose() {
+        request?.cancel()
+        responseEditor?.dispose()
         searchJob?.cancel()
         code?.close()
         doc.stop()
     }
 
-    fun close() = workspace.closeTabs(listOf(this))
+    fun close() {
+        val owner = workspace.active
+        if (owner != null && owner.responseEditor === this) {
+            owner.responseEditor = null
+            dispose()
+            owner.focus++
+        } else workspace.closeTabs(listOf(this))
+    }
 
     fun confirmClose(done: () -> Unit) = doc.enqueue { guard(done) }
 
@@ -143,6 +172,7 @@ internal class Editor(
         external = false
         contentDirty = false
         status = ""
+        clearDraft()
         if (searchInput.isInitialized()) searchField.edit { replace(0, length, "") }
         previous = ""
         focus++
@@ -189,10 +219,14 @@ internal class Editor(
             val at = doc.offset
             val format = doc.outputEncoding
             val newline = doc.eol.takeIf { it != doc.originalEol }
+            val eol = doc.eol
+            val language = doc.languageId
             work("正在保存…", {
-                val mapped = file.saveAs(target, format, newline, cursor)
+                val options = saveOptions(target, language, eol)
+                val (source, atCursor) = file.beforeSave(target, language, cursor, eol)
+                val mapped = source.saveAs(target, format, newline, atCursor, options)
                 val saved = TextFile.open(target, format)
-                val viewport = if (newline == null && format == file.encoding) at else mapped
+                val viewport = if (source === file && newline == null && format == file.encoding && (!options.active || mapped == cursor)) at else mapped
                 Loaded(saved, saved.editorPage(viewport), mapped)
             }) {
                 install(it, true)
@@ -395,10 +429,7 @@ internal class Editor(
 
     fun applyConfig(server: Boolean, value: String) {
         if (server) {
-            LanguageServers.parse(value)
-            val file = LanguageServers.config
-            Files.createDirectories(file.parent)
-            Files.writeString(file, value)
+            LanguageServers.save(value)
             if (code != null) { stopServer(); language() }
         } else {
             val list = value.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
@@ -483,7 +514,7 @@ internal class Editor(
             Key.W -> close()
             Key.F -> action(Action.Find)
             Key.J, Key.Spacebar -> language(Feature.COMPLETE)
-            Key.K -> if (shift) configure(false) else return false
+            Key.K -> if (shift && editing && Appearance.current.keymap == "VS Code") doc.lines(LineAction.Delete) else if (shift) configure(false) else return false
             Key.Equals, Key.Plus -> action(Action.Larger)
             Key.U -> if (shift) doc.unfold() else return false
             Key.Minus -> if (shift) doc.toggleFold() else action(Action.Smaller)
@@ -492,8 +523,8 @@ internal class Editor(
             else -> if (!editing) return false else when (key) {
                 Key.F2 -> doc.selectOccurrences(true)
                 Key.Slash -> doc.lines(LineAction.Comment)
-                Key.D -> doc.lines(LineAction.Duplicate)
-                Key.L -> if (shift) doc.lines(LineAction.Delete) else doc.selectCurrentLine()
+                Key.D -> if (Appearance.current.keymap == "VS Code") doc.selectOccurrences(false) else doc.lines(LineAction.Duplicate)
+                Key.L -> if (shift && Appearance.current.keymap == "VS Code") doc.selectOccurrences(true) else if (shift) doc.lines(LineAction.Delete) else doc.selectCurrentLine()
                 Key.Backslash -> doc.jumpPair()
                 Key.A -> doc.selectAll()
                 Key.X -> doc.cut()

@@ -16,12 +16,12 @@ import androidx.compose.ui.window.*
 import com.helloluckyhuang.mytextediter.app.Editor
 import com.helloluckyhuang.mytextediter.editor.DocumentState
 import com.helloluckyhuang.mytextediter.language.languageOf
-import com.helloluckyhuang.mytextediter.text.Encoding
 import com.helloluckyhuang.mytextediter.text.column
+import com.helloluckyhuang.mytextediter.text.Encoding
 import com.helloluckyhuang.mytextediter.ui.components.*
-import kotlinx.coroutines.delay
 import java.nio.charset.Charset
 import java.nio.file.Path
+import kotlinx.coroutines.delay
 
 private val languages = linkedMapOf(
     "plaintext" to "纯文本", "c" to "C", "cpp" to "C++", "csharp" to "C#", "css" to "CSS",
@@ -74,7 +74,7 @@ private fun Options(e: Editor, title: String, label: String, choices: () -> List
                     else -> false
                 }
             }) {
-            Column(Modifier.width(214.dp).heightIn(max = 384.dp).controlSurface(Color.White, Island, Line).padding(4.dp)) {
+            Column(Modifier.width(214.dp).heightIn(max = 384.dp).controlSurface(Surface, Island, Line).padding(4.dp)) {
                 Label(title, Modifier.padding(9.dp, 6.dp), Muted, true)
                 Box {
                     LazyColumn(Modifier.padding(end = 9.dp), state = list) {
@@ -201,7 +201,7 @@ internal fun StatusBar(e: Editor) {
                     }
                 }
             }
-            Options(e, "语言模式", languages.getValue(doc.languageId)) {
+            Options(e, "语言模式", languages[doc.languageId] ?: doc.languageId) {
                 listOf(Command("自动识别 · " + languages[languageOf(e.path)], checked(doc.languageOverride == null)) {
                     e.switchLanguage(null)
                 }) + languages.map { (id, name) ->

@@ -1,15 +1,14 @@
 package com.helloluckyhuang.mytextediter.ui.editor
 
 import androidx.compose.foundation.*
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.*
@@ -18,6 +17,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.*
@@ -27,20 +27,26 @@ import com.helloluckyhuang.mytextediter.app.Action
 import com.helloluckyhuang.mytextediter.app.Editor
 import com.helloluckyhuang.mytextediter.app.StartupTrace
 import com.helloluckyhuang.mytextediter.editor.DocumentState
-import com.helloluckyhuang.mytextediter.editor.LineAction
 import com.helloluckyhuang.mytextediter.editor.insertLine
 import com.helloluckyhuang.mytextediter.editor.layout.WrapLayout
+import com.helloluckyhuang.mytextediter.editor.LineAction
 import com.helloluckyhuang.mytextediter.editor.lines
 import com.helloluckyhuang.mytextediter.editor.newLine
 import com.helloluckyhuang.mytextediter.editor.typeText
 import com.helloluckyhuang.mytextediter.language.Syntax
 import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.mytextediter.settings.EditorSettings
+import com.helloluckyhuang.mytextediter.text.TableColumns
 import com.helloluckyhuang.mytextediter.ui.CommandPopup
 import com.helloluckyhuang.mytextediter.ui.CompletionPopup
+import com.helloluckyhuang.mytextediter.ui.components.EditorSurface
+import com.helloluckyhuang.mytextediter.ui.components.Palette
+import com.helloluckyhuang.mytextediter.ui.components.Surface
+import com.helloluckyhuang.mytextediter.ui.components.tone
 import com.helloluckyhuang.mytextediter.ui.editCommands
+import kotlin.math.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
-import kotlin.math.*
 
 private fun DocumentState.editKey(event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown || event.isAltPressed || locked) return false
@@ -85,7 +91,7 @@ private fun InputSession(doc: DocumentState, lines: SkiaLines, focus: FocusReque
         textStyle = TextStyle(
             fontFamily = remember(Appearance.current.font) { FontFamily(Appearance.current.font) },
             color = Color(0xFF006955),
-            fontSize = with(density) { lines.size.toSp() }, background = Color.White
+            fontSize = with(density) { lines.size.toSp() }, background = Surface
         ), lineLimits = TextFieldLineLimits.SingleLine, cursorBrush = SolidColor(Color.Transparent), readOnly = doc.locked
     )
 }
@@ -107,8 +113,23 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
     val syntax = remember(doc.languageId, editor.keywords) { Syntax(doc.languageId, editor.keywords) }
     val settings = Appearance.current
     val occurrences = if (doc.featuresReady) rememberOccurrences(doc, editor.code, settings) else null
-    val lines = remember(doc, syntax, size, density, settings) {
-        SkiaLines(size, density.density, syntax, settings.font)
+    val delimiter = if (settings.alignColumns && !settings.wrap && doc.featuresReady) {
+        when (editor.path?.fileName?.toString()?.substringAfterLast('.')?.lowercase()) {
+            "csv" -> ','
+            "tsv" -> '\t'
+            else -> null
+        }
+    } else null
+    val table = if (delimiter == null) null else {
+        val page = doc.sourcePage
+        produceState<TableColumns?>(null, page, delimiter) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                TableColumns.measure(page, delimiter)
+            }
+        }.value
+    }
+    val lines = remember(doc, syntax, size, density, settings, table, Palette.editor) {
+        SkiaLines(size, density.density, syntax, settings.font, table)
     }
     DisposableEffect(lines) { onDispose { doc.detach(lines); lines.close() } }
     val focus = remember { FocusRequester() }
@@ -123,7 +144,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
     val digits = doc.file.size.toString().length
     SideEffect { if (digits > reservedDigits) reservedDigits = digits }
     val gutter = with(density) {
-        maxOf(64.dp.roundToPx(), reservedDigits * 7.2.dp.roundToPx() + 38.dp.roundToPx())
+        if (!settings.numbers) 12.dp.roundToPx() else maxOf(64.dp.roundToPx(), reservedDigits * 7.2.dp.roundToPx() + 38.dp.roundToPx())
     }
     fun measure(view: IntSize) {
         if (view.width > 0 && (!doc.uses(lines) || doc.width != view.width ||
@@ -144,9 +165,9 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
     LaunchedEffect(doc, editor.focus, editor.search, editor.prompt) {
         if (!editor.search && editor.prompt == null) focus.requestFocus()
     }
-    LaunchedEffect(doc, active, doc.blinkKey) {
+    LaunchedEffect(doc, active, doc.blinkKey, settings.blink) {
         visible = true
-        while (active) { delay(530); visible = !visible }
+        while (active && settings.blink) { delay(530); visible = !visible }
     }
     LaunchedEffect(doc, auto) {
         while (auto != 0) { delay(45); if (auto != 0) doc.autoSelect(auto < 0, abs(auto)) }
@@ -177,15 +198,23 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
             last = now
         }
     }
-    Column(modifier.background(Color.White)) {
+    val caretX = if (settings.smoothCaret && settings.caretStyle == "竖线" && doc.uses(lines) && !doc.scrolling) {
+        key(doc.caretIndex, doc.horizontal) {
+            androidx.compose.animation.core.animateFloatAsState(lines.caretXY(doc).first.toFloat(),
+                androidx.compose.animation.core.tween(Appearance.duration(75)))
+        }
+    } else null
+    var draggingText by remember(doc) { mutableStateOf(false) }
+    Column(modifier.background(EditorSurface)) {
         Row(Modifier.weight(1f)) {
             Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()
                 .onSizeChanged { viewport = it; measure(it) }
                 .onPreviewKeyEvent { editor.key(it, active) }) {
+                if (settings.picture.isNotBlank() && doc.featuresReady) EditorBackground(settings)
                 Canvas(Modifier.fillMaxSize()) {
                     if (doc.uses(lines)) {
                         drawIntoCanvas {
-                            lines.draw(it.skiaCanvas, doc, active && visible, editor.code?.problems.orEmpty(), hoveredSticky, hoveredFold, occurrences?.value)
+                            lines.draw(it.skiaCanvas, doc, active && visible, editor.code?.problems.orEmpty(), hoveredSticky, hoveredFold, occurrences?.value, caretX?.value, editor.code?.hints.orEmpty())
                         }
                         trace?.painted(false)
                         if (!firstPaint.isCompleted) firstPaint.complete(Unit)
@@ -193,7 +222,8 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                 }
                 InputSession(doc, lines, focus) { active = it }
                 // The editor owns selection and scrolling across page boundaries.
-                Box(Modifier.fillMaxSize().pointerHoverIcon(if (overAction) PointerIcon.Hand else PointerIcon.Text).pointerInput(doc, lines) {
+                Box(Modifier.fillMaxSize().pointerHoverIcon(if (draggingText || overAction) PointerIcon.Hand else PointerIcon.Text).pointerInput(doc, lines, settings.wheelZoom) {
+                    var selectionPress = false
                     var down = false
                     var rectangle = false
                     var lastClick = 0L
@@ -240,12 +270,20 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                                         down = clicks == 1
                                         lastClick = c.uptimeMillis
                                         lastPoint = pos
-                                        doc.place(pos.x.roundToInt(), pos.y.roundToInt(), e.keyboardModifiers.isShiftPressed, clicks)
+                                        selectionPress = down && settings.dragEdit && !e.keyboardModifiers.isShiftPressed &&
+                                            doc.secondary.isEmpty() && doc.start != doc.end &&
+                                            doc.hitOffset(pos.x.toInt(), pos.y.toInt())?.let { it in doc.start until doc.end } == true
+                                        if (!selectionPress) doc.place(pos.x.roundToInt(), pos.y.roundToInt(), e.keyboardModifiers.isShiftPressed, clicks)
                                     }
                                     c.consume()
                                 }
                                 PointerEventType.Move -> if (down && e.buttons.isPrimaryPressed) {
                                     val y = pos.y.toInt()
+                                    if (selectionPress) {
+                                        if ((pos - lastPoint).getDistance() > 4.dp.toPx()) draggingText = true
+                                        c.consume()
+                                        continue
+                                    }
                                     if (rectangle) {
                                         doc.columnDrag(lastPoint.x.roundToInt(), lastPoint.y.roundToInt(), pos.x.roundToInt(), y)
                                         c.consume()
@@ -259,10 +297,21 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                                     doc.place(pos.x.toInt(), y, true, 1)
                                     c.consume()
                                 }
-                                PointerEventType.Release -> { down = false; auto = 0; c.consume() }
+                                PointerEventType.Release -> {
+                                    if (selectionPress) {
+                                        if (draggingText) doc.hitOffset(pos.x.toInt(), pos.y.toInt())?.let {
+                                            doc.dropSelection(it, e.keyboardModifiers.isCtrlPressed)
+                                        } else doc.place(pos.x.toInt(), pos.y.toInt(), false, 1)
+                                    }
+                                    selectionPress = false
+                                    draggingText = false
+                                    down = false
+                                    auto = 0
+                                    c.consume()
+                                }
                                 PointerEventType.Scroll -> {
                                     val delta = c.scrollDelta
-                                    if (e.keyboardModifiers.isCtrlPressed && delta.y != 0f) {
+                                    if (settings.wheelZoom && e.keyboardModifiers.isCtrlPressed && delta.y != 0f) {
                                         editor.action(if (delta.y < 0) Action.Larger else Action.Smaller)
                                     } else if (e.keyboardModifiers.isShiftPressed || abs(delta.x) > abs(delta.y)) {
                                         val amount = if (delta.x != 0f) delta.x else delta.y
@@ -278,11 +327,24 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                     CommandPopup(at, editCommands(editor)) { menu = null; focus.requestFocus() }
                 }
                 val language = editor.code
+                if (pointer.isSpecified && !draggingText && language != null && language.problems.isNotEmpty()) {
+                    val at = doc.hitOffset(pointer.x.toInt(), pointer.y.toInt())
+                    val problem = if (at == null) null else language.problems.firstOrNull { at in it.start..it.end && it.message.isNotBlank() }
+                    if (problem != null) {
+                        val above = settings.hoverAbove && pointer.y > 60 * density.density
+                        androidx.compose.ui.window.Popup(offset = IntOffset(pointer.x.toInt(),
+                            pointer.y.toInt() + if (above) -lines.lineHeight * 2 else lines.lineHeight)) {
+                            androidx.compose.foundation.text.BasicText(problem.message,
+                                Modifier.widthIn(max = 430.dp).background(tone(Color(0xFFFFF3DD), 0xFF594628)).padding(8.dp), maxLines = 3)
+                        }
+                    }
+                }
                 if (language != null && language.choices.isNotEmpty()) {
                     val (x, y) = lines.caretXY(doc)
                     CompletionPopup(language, IntOffset(max(0, x), max(0, y + lines.lineHeight)))
                 }
             }
+            if (settings.minimap && doc.featuresReady) MiniMap(doc)
             ScrollTrack(true, { doc.fraction }, { doc.extent }, doc::drag)
         }
         if (!settings.wrap) Box(Modifier.fillMaxWidth().padding(end = 14.dp)) {
@@ -305,7 +367,7 @@ private fun ScrollTrack(vertical: Boolean, fraction: () -> Double, extent: () ->
     fun thumb(total: Float) = (total * portion()).toFloat().coerceIn(min(minThumb, total), total)
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    Canvas(length.background(Color(0xFFF4F6F8), CircleShape).hoverable(interaction).pointerInput(vertical, minThumb) {
+    Canvas(length.background(tone(Color(0xFFF4F6F8), 0xFF2B2D31), CircleShape).hoverable(interaction).pointerInput(vertical, minThumb) {
         awaitPointerEventScope {
             var grab = 0f
             while (true) {
@@ -338,5 +400,55 @@ private fun ScrollTrack(vertical: Boolean, fraction: () -> Double, extent: () ->
                 if (vertical) Size(size.width - 2*inset, span) else Size(span, size.height - 2*inset),
                 CornerRadius(6.dp.toPx()))
         }
+    }
+}
+
+@Composable
+private fun MiniMap(doc: DocumentState) {
+    Canvas(Modifier.width(76.dp).fillMaxHeight().background(tone(Color(0xFFF5F8FA), 0xFF272A2F)).pointerInput(doc) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent()
+                val point = event.changes.firstOrNull() ?: continue
+                if (point.pressed || point.previousPressed) {
+                    val index = (point.position.y / size.height.coerceAtLeast(1) * doc.page.rows.size).toInt()
+                    doc.seek(doc.page.rows[index.coerceIn(doc.page.rows.indices)].offset)
+                    point.consume()
+                }
+            }
+        }
+    }) {
+        val rows = doc.page.rows
+        val step = size.height / rows.size
+        val stride = ceil(1f / step).toInt().coerceAtLeast(1)
+        for (i in rows.indices step stride) {
+            val text = rows[i].text
+            val left = text.take(100).indexOfFirst { !it.isWhitespace() }
+            if (left >= 0) drawLine(Color(0xFF96A9B3), Offset(size.width * left / 100, i * step),
+                Offset(size.width * min(100, text.length) / 100, i * step))
+        }
+        drawRect(Color(0x332779B6), Offset(0f, doc.top * step), Size(size.width, doc.visibleRows * step))
+    }
+}
+
+@Composable
+private fun EditorBackground(settings: EditorSettings) {
+    val bitmap by produceState<ImageBitmap?>(null, settings.picture) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val path = java.nio.file.Path.of(settings.picture)
+                require(path.isAbsolute && !settings.picture.startsWith("\\\\") && java.nio.file.Files.size(path) < 32L * 1024 * 1024)
+                org.jetbrains.skia.Image.makeFromEncoded(java.nio.file.Files.readAllBytes(path)).toComposeImageBitmap()
+            }.getOrNull()
+        }
+    }
+    bitmap?.let {
+        Image(it, null, Modifier.fillMaxSize(), alpha = ((settings.opacity.removeSuffix("%").toIntOrNull() ?: 15) / 100f).coerceIn(0f, 1f),
+            contentScale = when (settings.fit) {
+                "适应" -> androidx.compose.ui.layout.ContentScale.Fit
+                "居中" -> androidx.compose.ui.layout.ContentScale.None
+                "拉伸" -> androidx.compose.ui.layout.ContentScale.FillBounds
+                else -> androidx.compose.ui.layout.ContentScale.Crop
+            })
     }
 }

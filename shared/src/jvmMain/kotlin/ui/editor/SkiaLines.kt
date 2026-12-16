@@ -3,44 +3,65 @@ package com.helloluckyhuang.mytextediter.ui.editor
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
-import com.helloluckyhuang.mytextediter.editor.DocumentState
-import com.helloluckyhuang.mytextediter.editor.LineMetrics
-import com.helloluckyhuang.mytextediter.editor.Mark
 import com.helloluckyhuang.mytextediter.editor.analysis.BracketGuides
 import com.helloluckyhuang.mytextediter.editor.analysis.IndentGuides
 import com.helloluckyhuang.mytextediter.editor.analysis.Occurrences
+import com.helloluckyhuang.mytextediter.editor.DocumentState
+import com.helloluckyhuang.mytextediter.editor.layout.applyTypography
 import com.helloluckyhuang.mytextediter.editor.layout.fontFallbacks
+import com.helloluckyhuang.mytextediter.editor.LineMetrics
+import com.helloluckyhuang.mytextediter.editor.Mark
 import com.helloluckyhuang.mytextediter.language.LineColors
 import com.helloluckyhuang.mytextediter.language.Syntax
 import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.settings.DEFAULT_FONT
+import com.helloluckyhuang.mytextediter.text.column
 import com.helloluckyhuang.mytextediter.text.DisplayColumns
+import com.helloluckyhuang.mytextediter.text.graphemeFloor
 import com.helloluckyhuang.mytextediter.text.Page
 import com.helloluckyhuang.mytextediter.text.Row
-import com.helloluckyhuang.mytextediter.text.column
-import com.helloluckyhuang.mytextediter.text.graphemeFloor
+import com.helloluckyhuang.mytextediter.text.TableColumns
+import com.helloluckyhuang.mytextediter.ui.components.Palette
+import kotlin.math.*
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.Paint
-import org.jetbrains.skia.RRect
-import org.jetbrains.skia.Rect
 import org.jetbrains.skia.paragraph.*
-import kotlin.math.*
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.RRect
 
 // One layout per visible line is shared between painting, hit-testing and the IME.
 // Coordinates are device pixels and SkParagraph indices are UTF-16.
 internal class SkiaLines(
-    val size: Float, val density: Float, private val syntax: Syntax, family: String = DEFAULT_FONT
+    val size: Float, val density: Float, private val syntax: Syntax, family: String = DEFAULT_FONT,
+    private val table: TableColumns? = null
 ) : LineMetrics, AutoCloseable {
+    private val settings = Appearance.current
+    private val rulers = settings.rulers.split(",").mapNotNull { it.trim().toIntOrNull() }.distinct().take(32)
+    private val colorPattern = Regex("#([a-fA-F0-9]{6})(?![a-fA-F0-9])")
     private val families = fontFallbacks(family)
     private val fonts = FontCollection().setDefaultFontManager(FontMgr.default)
     private val styles = HashMap<Pair<Int, Float>, TextStyle>()
-    private val normal = 0xFF203241.toInt()
+    private val theme = Palette.editor
+    private val dark = Palette.dark
+    private val normal = theme.getOrNull(1) ?: 0xFF203241.toInt()
+    private fun tone(light: Int, night: Long) = if (dark) night.toInt() else light
     private fun style(ink: Int, px: Float = size) = styles.getOrPut(ink to px) {
         TextStyle().apply {
             fontFamilies = if (px == size) families else fontFallbacks(DEFAULT_FONT)
             fontSize = px
-            color = ink
+            color = when (ink) {
+                Syntax.KEYWORD.toArgb() -> theme.getOrNull(2) ?: ink
+                Syntax.STRING.toArgb() -> theme.getOrNull(3) ?: ink
+                Syntax.COMMENT.toArgb() -> theme.getOrNull(4) ?: ink
+                Syntax.NUMBER.toArgb() -> theme.getOrNull(5) ?: ink
+                Syntax.KEY.toArgb() -> tone(ink, 0xFF77BDED)
+                Syntax.MATCH.toArgb() -> tone(ink, 0xFFEF94BD)
+                0xFF71828E.toInt() -> theme.getOrNull(9) ?: ink
+                normal -> ink
+                else -> if (dark) androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.Color(ink), androidx.compose.ui.graphics.Color.White, 0.39f).toArgb() else ink
+            }
+            applyTypography(ink == Syntax.COMMENT.toArgb())
         }
     }
     private val base = ParagraphStyle().apply {
@@ -104,7 +125,8 @@ internal class SkiaLines(
     private lateinit var lastColors: LineColors
     private fun colors(text: String, prior: String?): LineColors {
         if (text != lastText || prior != lastPrior) {
-            lastColors = syntax.line(text, prior)
+            val end = if (text.length <= 10000) text.length else if (text[9999].isHighSurrogate()) 9999 else 10000
+            lastColors = syntax.line(text.take(end), prior)
             lastText = text
             lastPrior = prior
         }
@@ -164,12 +186,13 @@ internal class SkiaLines(
             } finally { builder.close() }
         }
 
-    val lineHeight = max(1, ceil(max(size * 1.5f, layout("Ag汉").height)).toInt())
+    val lineHeight = max(1, ceil(max(size * (settings.lineHeight.toFloatOrNull() ?: (20f / 13)), layout("Ag汉").height)).toInt())
     val cell = ceil(max(layout("0").maxIntrinsicWidth, layout("W").maxIntrinsicWidth)).toInt().coerceAtLeast(1)
+    override val tableWidth get() = (table?.stops?.lastOrNull() ?: 0) + if (table != null) 40 else 0
     private val columnCache = java.util.IdentityHashMap<Row, DisplayColumns>()
     private fun columns(row: Row): DisplayColumns {
         if (columnCache.size >= 1024) columnCache.clear()
-        return columnCache.getOrPut(row) { DisplayColumns(row.text, row.tabOffset) }
+        return columnCache.getOrPut(row) { DisplayColumns(row.text, row.tabOffset, table) }
     }
 
     private fun Paragraph.edge(text: String, i: Int): Int {
@@ -197,7 +220,7 @@ internal class SkiaLines(
     // UTF-16 hit positions identical whether whitespace is visible or hidden.
     private fun drawWhitespace(
         canvas: Canvas, paragraph: Paragraph, map: DisplayColumns, origin: Float, center: Float,
-        left: Float, right: Float, lineEnd: Float? = null
+        left: Float, right: Float, from: Int, to: Int
     ) {
         val text = map.raw
         val unit = min(density, size / 13f)
@@ -211,7 +234,7 @@ internal class SkiaLines(
             if (column >= last) break
             val start = column
             column = map.display(i + 1)
-            if (column <= first || ch != ' ' && ch != '\t' && ch != '\u3000' && ch != '\u00A0') continue
+            if (i !in from until to || column <= first || ch != ' ' && ch != '\t' && ch != '\u3000' && ch != '\u00A0') continue
             val box = paragraph.getRectsForRange(start, column, RectHeightMode.MAX, RectWidthMode.TIGHT)
                 .firstOrNull()?.rect ?: continue
             val a = origin + box.left
@@ -226,14 +249,6 @@ internal class SkiaLines(
             } else {
                 canvas.drawCircle((a + b) / 2, center, 1.2f * unit, paint)
             }
-        }
-        if (lineEnd != null) {
-            val x = lineEnd + 3 * unit
-            val y = center + 2 * unit
-            canvas.drawLine(x + 7 * unit, y - 6 * unit, x + 7 * unit, y, paint)
-            canvas.drawLine(x + 7 * unit, y, x, y, paint)
-            canvas.drawLine(x, y, x + 3 * unit, y - 3 * unit, paint)
-            canvas.drawLine(x, y, x + 3 * unit, y + 3 * unit, paint)
         }
     }
 
@@ -265,11 +280,11 @@ internal class SkiaLines(
         if (hovered) {
             val half = min(9 * density, lineHeight / 2f - density)
             if (half > 0f) {
-                paint.color = 0xFFDCEBF3.toInt()
+                paint.color = tone(0xFFDCEBF3.toInt(), 0xFF3C5265)
                 canvas.drawRRect(RRect.makeXYWH(x - half, y - half, half * 2, half * 2, 4 * unit), paint)
             }
         }
-        paint.color = if (hovered) 0xFF006BB3.toInt() else 0xFF456478.toInt()
+        paint.color = if (hovered) 0xFF006BB3.toInt() else tone(0xFF456478.toInt(), 0xFF98A9B8)
         paint.strokeWidth = 2f * unit
         canvas.save()
         canvas.translate(x, y)
@@ -286,7 +301,7 @@ internal class SkiaLines(
 
     fun draw(
         canvas: Canvas, doc: DocumentState, blink: Boolean, problems: List<Mark>,
-        hoveredSticky: Int = -1, hoveredFold: FoldHit? = null, occurrences: Occurrences? = null
+        hoveredSticky: Int = -1, hoveredFold: FoldHit? = null, occurrences: Occurrences? = null, caretX: Float? = null, hints: Map<Long, String> = emptyMap()
     ) {
         val motion = doc.foldMotion
         if (motion == null) bodyStates = null
@@ -308,11 +323,11 @@ internal class SkiaLines(
             paint.color = color
             canvas.drawRect(Rect.makeXYWH(x, y, w, height), paint)
         }
-        fill(0f, 0f, left - pad, doc.height.toFloat(), 0xFFF4F7F9.toInt())
+        fill(0f, 0f, left - pad, doc.height.toFloat(), (theme.getOrNull(8) ?: tone(0xFFF4F7F9.toInt(), 0xFF24272C)))
         val ready = doc.featuresReady
-        val showWhitespace = Appearance.current.showWhitespace
+        val showWhitespace = settings.showWhitespace || settings.spaces == "始终"
         val guides = ready && Appearance.current.guides
-        val brackets = if (guides) doc.bracketGuides else null
+        val brackets = if (ready && (guides || settings.bracketLines != "关闭" || settings.horizontalLines != "关闭")) doc.bracketGuides else null
         val rainbow = if (ready && Appearance.current.rainbow) doc.bracketGuides else null
         if (coloredTree !== rainbow) {
             coloredRows.clear()
@@ -334,6 +349,7 @@ internal class SkiaLines(
         stickyRows = pinned
         stickyHeight = pinnedBottom
         fun drawNumber(label: String, y: Float) {
+            if (!settings.numbers) return
             val tag = layout(label, label = true)
             tag.paint(canvas, left - 3 * pad - tag.maxIntrinsicWidth, y + (h - tag.height) / 2)
         }
@@ -355,13 +371,14 @@ internal class SkiaLines(
                 number != null -> number.toString()
                 else -> null
             }
+            if (settings.changes && doc.isModified(row)) fill(1f, y, 3*density, h, 0xFF39A887.toInt())
             if (label != null) drawNumber(label, y)
             val block = when {
                 !ready -> null
                 row.offset == motion?.block?.header -> motion.block
                 else -> doc.blockAt(row.offset)
             }
-            if (block != null || ready && doc.pendingArrow(row.offset)) {
+            if (settings.numbers && (block != null || ready && doc.pendingArrow(row.offset))) {
                 val open = when {
                     block == null -> 1f
                     block === motion?.block -> openness
@@ -386,7 +403,10 @@ internal class SkiaLines(
                 else layout(value, state, source = columns(original).text,
                     start = columns(original).display(original.column(row.offset, codec)), shades = shades)
             fun x(at: Long) = origin + paragraph.edge(value, map.display(row.column(at, codec)))
-            if (cursor && doc.start == doc.end) fill(left - pad, y, doc.width.toFloat(), h, 0xFFF7FAFC.toInt())
+            if (cursor && doc.start == doc.end) fill(left - pad, y, doc.width.toFloat(), h, (theme.getOrNull(7) ?: tone(0xFFF7FAFC.toInt(), 0xFF2B3037)))
+            for (column in rulers) fill(origin + column * cell, y, density, h, tone(0xFFD6DEE4.toInt(), 0xFF42454A))
+            if (settings.inlineProblems && problems.any { it.start in row.offset until row.end })
+                fill(left - pad, y, doc.width.toFloat(), h, 0x12E95142)
             if (occurrences != null && occurrences.source === source) {
                 val spans = occurrences.rows[index]
                 if (spans != null) {
@@ -416,12 +436,12 @@ internal class SkiaLines(
                 if (range.start == range.end || range.end <= row.offset) continue
                 val from = x(range.start)
                 val to = x(range.end) + if (range.end >= row.end && row.delimiter.isNotEmpty()) cell else 0
-                fill(from, y, max(1f, to - from), h, 0xFFBADDF8.toInt())
+                fill(from, y, max(1f, to - from), h, (theme.getOrNull(6) ?: tone(0xFFBADDF8.toInt(), 0xFF355577)))
             }
             if (doc.start < doc.end && row.offset < doc.end && row.end > doc.start) {
                 val from = x(doc.start)
                 val to = x(doc.end) + if (doc.end >= row.end && row.delimiter.isNotEmpty()) cell else 0
-                fill(from, y, max(1f, to - from), h, 0xFFBADDF8.toInt())
+                fill(from, y, max(1f, to - from), h, (theme.getOrNull(6) ?: tone(0xFFBADDF8.toInt(), 0xFF355577)))
             }
             if (guides && !row.continued) {
                 var level = (if (body) bodyIndent else indent)?.at(index)
@@ -439,20 +459,42 @@ internal class SkiaLines(
                     val active = if (activePair == null) level === current
                         else activePair.column == column && row.offset > activePair.open && row.end <= activePair.close
                     if (guide < doc.width) fill(guide, y, 1f, h,
-                        if (active) 0xFF898989.toInt() else 0xFFDDDDDD.toInt())
+                        if (active && settings.highlightPair) (theme.getOrNull(12) ?: tone(0xFF898989.toInt(), 0xFF8D9299)) else (theme.getOrNull(11) ?: tone(0xFFDDDDDD.toInt(), 0xFF42444A)))
                     level = level.parent
+                }
+            }
+            if (brackets != null && settings.bracketLines != "关闭") {
+                var guide = brackets.enclosing(row.offset)
+                while (guide != null) {
+                    if (guide.open < row.offset && guide.close >= row.end && (guide === activePair || settings.bracketLines == "全部"))
+                        fill(origin + guide.column * layout(" ").maxIntrinsicWidth, y, density, h,
+                            if (guide === activePair && settings.highlightPair) (theme.getOrNull(12) ?: tone(0xFF898989.toInt(), 0xFF8D9299)) else (theme.getOrNull(11) ?: tone(0xFFDDDDDD.toInt(), 0xFF42444A)))
+                    guide = guide.parent
                 }
             }
             fun highlight(pos: Long) {
                 if (pos < row.offset || pos >= row.end) return
                 val a = x(pos)
-                fill(a, y + density, max(density, x(pos + doc.unitBytes) - a), h - 2*density, 0xFF92DFCB.toInt())
+                fill(a, y + density, max(density, x(pos + doc.unitBytes) - a), h - 2*density, (theme.getOrNull(14) ?: tone(0xFF92DFCB.toInt(), 0xFF246158)))
             }
-            if (match != null && doc.start == doc.end) {
+            if (match != null && doc.start == doc.end && settings.highlightPair) {
                 highlight(match.first)
                 highlight(match.second)
             }
+            if (match != null && settings.horizontalLines != "关闭" && match.first in row.offset until row.end && match.second in row.offset until row.end)
+                fill(x(min(match.first, match.second)), y + h - density, abs(x(match.second) - x(match.first)), density, 0xFF8796A2.toInt())
             paragraph.paint(canvas, origin, y + (h - paragraph.height) / 2)
+            if (settings.colors && '#' in value) for (hit in colorPattern.findAll(value).take(64)) {
+                val px = origin + paragraph.edge(value, hit.range.first)
+                fill(px, y + h - 3*density, 7f * cell, 3*density, 0xFF000000.toInt() or hit.groupValues[1].toInt(16))
+            }
+            if (settings.controls) for (i in value.indices) {
+                val c = value[i].code
+                if (c in 0..31 || c == 127) {
+                    val tag = layout(if (c == 127) "␡" else (0x2400 + c).toChar().toString(), label = true)
+                    tag.paint(canvas, origin + paragraph.edge(value, i), y + (h - tag.height)/2)
+                }
+            }
             var lineEnd: Float? = null
             val folded = (if (body) bodyFolds else folds)[row.end]
             if (folded != null && folded != motion?.block) {
@@ -461,18 +503,35 @@ internal class SkiaLines(
                 val x = origin + paragraph.maxIntrinsicWidth + 4 * density
                 lineEnd = x + w
                 val hit = FoldHit(folded.header, true)
-                paint.color = if (hit == hoveredFold) 0xFFBEDDF6.toInt() else 0xFFE2EDF5.toInt()
+                paint.color = if (hit == hoveredFold) tone(0xFFBEDDF6.toInt(), 0xFF435975) else tone(0xFFE2EDF5.toInt(), 0xFF304150)
                 canvas.drawRRect(RRect.makeXYWH(x, y + density, w, h - 2 * density, 4 * density), paint)
                 note.paint(canvas, x + 2 * density, y + (h - note.height) / 2)
                 if (!body || motion?.expanding == true) {
                     hits.add(Target(hit, max(left - pad, x), x + w, max(pinnedBottom.toFloat(), y), clipBottom))
                 }
             }
-            if (showWhitespace) {
+            val selectedSpaces = settings.spaces == "选中时" && doc.start < doc.end && doc.start < row.end && doc.end > row.offset
+            if (showWhitespace || selectedSpaces) {
                 drawWhitespace(canvas, paragraph, map, origin, y + h / 2, left - pad, doc.width.toFloat(),
-                    if (row.delimiter.isNotEmpty()) lineEnd ?: (origin + paragraph.maxIntrinsicWidth) else null)
+                    if (showWhitespace) 0 else row.column(doc.start, codec),
+                    if (showWhitespace) row.text.length else row.column(doc.end, codec))
+            }
+            if (settings.eolMarks && row.delimiter.isNotEmpty()) {
+                val tag = layout(when (row.delimiter) { "\n" -> "↓"; "\r" -> "←"; else -> "↵" }, label = true)
+                tag.paint(canvas, (lineEnd ?: (origin + paragraph.maxIntrinsicWidth)) + 3*density, y + (h - tag.height)/2)
+            }
+            var noteX = origin + paragraph.maxIntrinsicWidth + 24*density
+            if (settings.hints) hints[row.offset]?.let {
+                val note = layout(it, label = true)
+                note.paint(canvas, noteX, y + (h - note.height) / 2)
+                noteX += note.maxIntrinsicWidth + 12*density
             }
             for (mark in problems) if (mark.start < row.end && mark.end > row.offset) {
+                if (settings.inlineProblems && mark.start >= row.offset && mark.message.isNotBlank()) {
+                    val note = layout(mark.message, label = true)
+                    note.paint(canvas, noteX, y + (h-note.height)/2)
+                    noteX += note.maxIntrinsicWidth + 12*density
+                }
                 val a = x(mark.start)
                 val b = max(a + 3 * density, x(mark.end))
                 paint.color = mark.color
@@ -485,13 +544,20 @@ internal class SkiaLines(
                     px += 4*density
                 }
             }
+            fun caret(px: Float) {
+                when (settings.caretStyle) {
+                    "方块" -> fill(px, y + density, cell.toFloat(), h - 2*density, 0x7907384B)
+                    "下划线" -> fill(px, y + h - 3*density, cell.toFloat(), 2*density, (theme.getOrNull(10) ?: tone(0xFF07384B.toInt(), 0xFFEBF5FF)))
+                    else -> fill(px, y + 2*density, max(1f, 1.5f*density), h - 4*density, (theme.getOrNull(10) ?: tone(0xFF07384B.toInt(), 0xFFEBF5FF)))
+                }
+            }
             if (blink && !doc.locked) for (range in doc.secondary) {
                 if (range.start > row.end) break
                 if (range.head in row.offset..row.end && page.index(range.head) == i)
-                    fill(x(range.head), y + 2*density, max(1f, 1.5f*density), h - 4*density, 0xFF07384B.toInt())
+                    caret(x(range.head))
             }
             if (blink && cursor && !doc.locked) {
-                fill(x(doc.caret), y + 2*density, max(1f, 1.5f*density), h - 4*density, 0xFF07384B.toInt())
+                caret(caretX ?: x(doc.caret))
             }
             canvas.restore()
         }
@@ -552,9 +618,9 @@ internal class SkiaLines(
             val y = topY + scope.visibleHeight - h
             canvas.save()
             canvas.clipRect(Rect.makeXYWH(0f, topY, doc.width.toFloat(), scope.visibleHeight.toFloat()))
-            fill(0f, topY, doc.width.toFloat(), h, 0xFFF0F6F7.toInt())
+            fill(0f, topY, doc.width.toFloat(), h, (theme.getOrNull(13) ?: tone(0xFFF0F6F7.toInt(), 0xFF292D33)))
             if (i == hoveredSticky && doc.width > 2 * density && scope.visibleHeight > 2 * density) {
-                paint.color = 0xFFDCEBF3.toInt()
+                paint.color = tone(0xFFDCEBF3.toInt(), 0xFF3C5265)
                 canvas.drawRRect(RRect.makeXYWH(density, topY + density, doc.width - 2 * density,
                     scope.visibleHeight - 2 * density, 5 * density), paint)
             }
@@ -569,10 +635,10 @@ internal class SkiaLines(
             val titleMap = DisplayColumns(scope.title)
             val title = layout(titleMap.text, shades = inks)
             title.paint(canvas, origin, y + (h - title.height) / 2)
-            if (showWhitespace) drawWhitespace(canvas, title, titleMap, origin, y + h / 2, left - pad, doc.width.toFloat())
+            if (showWhitespace) drawWhitespace(canvas, title, titleMap, origin, y + h / 2, left - pad, doc.width.toFloat(), 0, titleMap.text.length)
             canvas.restore()
         }
-        if (pinnedBottom > 0) fill(0f, pinnedBottom.toFloat(), doc.width.toFloat(), density, 0xFFB7CBCF.toInt())
+        if (pinnedBottom > 0) fill(0f, pinnedBottom.toFloat(), doc.width.toFloat(), density, tone(0xFFB7CBCF.toInt(), 0xFF414650))
     }
 
     override fun close() {

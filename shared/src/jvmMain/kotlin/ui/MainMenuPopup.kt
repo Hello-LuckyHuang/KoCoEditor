@@ -101,7 +101,7 @@ private fun MenuList(items: List<MenuItem>, index: Int, hover: (Int) -> Unit, se
                      submenu: @Composable (Int) -> Unit = {}) {
     val list = rememberLazyListState()
     ScrollToSelection(list, index)
-    Box(Modifier.width(285.dp).heightIn(max = 520.dp).controlSurface(Color.White, Island, Line).padding(4.dp)) {
+    Box(Modifier.width(285.dp).heightIn(max = 520.dp).controlSurface(Surface, Island, Line).padding(4.dp)) {
         LazyColumn(state = list) {
             itemsIndexed(items) { i, item ->
                 if (item.divider) Box(Modifier.padding(7.dp, 4.dp).height(1.dp).fillMaxWidth().background(Line))
@@ -117,7 +117,7 @@ private fun MenuList(items: List<MenuItem>, index: Int, hover: (Int) -> Unit, se
                             if (item.checked) Label("✓", color = Accent, bold = true)
                             else commandIcon(item.title)?.let { Icon(it, if (item.enabled) Muted else text) }
                         }
-                        Label(item.title, Modifier.weight(1f), text)
+                        Label(uiText(item.title), Modifier.weight(1f), text)
                         if (item.children.isNotEmpty()) Icon("chevron-right", text, Modifier.size(14.dp))
                         else Label(item.shortcut, color = if (item.enabled) Muted else text)
                     }

@@ -21,12 +21,13 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.*
 import com.helloluckyhuang.mytextediter.app.*
+import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.ui.*
 import com.helloluckyhuang.mytextediter.ui.components.*
 import com.helloluckyhuang.mytextediter.workspace.*
-import kotlinx.coroutines.*
 import java.nio.file.Path
 import kotlin.io.path.name
+import kotlinx.coroutines.*
 
 @Suppress("DEPRECATION")
 @Composable
@@ -44,13 +45,16 @@ internal fun Explorer(ws: Workspace) {
     var prefix by remember { mutableStateOf("") }
     var last by remember { mutableLongStateOf(0L) }
     val path = ws.active?.path
-    LaunchedEffect(path, base) { if (path != null) tree.reveal(path) }
+    val prefs = Appearance.current
+    var pendingDrop by remember(base) { mutableStateOf<Pair<Path, Boolean>?>(null) }
+    LaunchedEffect(prefs.sorting, prefs.exclusions) { tree.refresh() }
+    LaunchedEffect(path, base, prefs.reveal) { if (path != null && prefs.reveal) tree.reveal(path) }
     LaunchedEffect(tree.rows, path) {
         val i = tree.rows.indexOfFirst { it.path == path }
         if (i >= 0 && path in tree.selected && list.layoutInfo.visibleItemsInfo.none { it.index == i }) list.scrollToItem(i)
     }
     fun open(node: Node, pin: Boolean = false) {
-        if (node.directory) tree.toggle(node.path) else ws.open(node.path, pin = pin)
+        if (node.directory) tree.toggle(node.path) else ws.open(node.path, pin = pin && !Appearance.current.previewTabs, preview = !pin && Appearance.current.previewTabs)
     }
     fun keyboard(event: KeyEvent): Boolean {
         if (tree.operation == Operation.Rename || event.type != KeyEventType.KeyDown || ws.blocked) return false
@@ -91,7 +95,7 @@ internal fun Explorer(ws: Workspace) {
         }
         return true
     }
-    Column(Modifier.width(ws.width.dp).fillMaxHeight().clip(Island).background(Color(0xFFFAFBFC))) {
+    Column(Modifier.width(ws.width.dp).fillMaxHeight().clip(Island).background(tone(Color(0xFFFAFBFC), 0xFF24262B))) {
         Row(Modifier.fillMaxWidth().height(36.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Label("项目", Modifier.weight(1f), bold = true)
             if (base != null) {
@@ -124,6 +128,17 @@ internal fun Explorer(ws: Workspace) {
                 Label(tree.error, Modifier.padding(horizontal = 4.dp).choiceSurface(dismiss)
                     .clickable(dismiss, indication = null) { tree.error = "" }.padding(4.dp), Color(0xFFA43C36))
             }
+            if (prefs.stickyTree) {
+                val ancestors by remember(tree, base) { derivedStateOf {
+                    val first = tree.rows.getOrNull(list.firstVisibleItemIndex)
+                    generateSequence(first?.path?.parent) { it.parent }.takeWhile { it != base && it.startsWith(base) }
+                        .take(3).toList().asReversed()
+                } }
+                for (parent in ancestors) Label("⌃   " + parent.name, Modifier.fillMaxWidth().background(Chrome).clickable {
+                    val index = tree.rows.indexOfFirst { it.path == parent }
+                    if (index >= 0) scope.launch { list.scrollToItem(index) } else tree.collapse(parent)
+                }.padding(horizontal = 12.dp, vertical = 4.dp), bold = true)
+            }
             Box(Modifier.fillMaxWidth().weight(1f).focusRequester(focus).onPreviewKeyEvent(::keyboard).focusable()
                 .pointerInput(base) {
                     awaitPointerEventScope {
@@ -151,12 +166,12 @@ internal fun Explorer(ws: Workspace) {
                         val interaction = remember { MutableInteractionSource() }
                         val hover by interaction.collectIsHoveredAsState()
                         val bg = when {
-                            drop == p -> Color(0xFFB9D7FA)
+                            drop == p -> tone(Color(0xFFB9D7FA), 0xFF344D62)
                             p in tree.selected -> Selected
                             hover -> Chrome
                             else -> Color.Transparent
                         }
-                        Row(Modifier.animateItem(fadeInSpec = tween(140), placementSpec = tween(160), fadeOutSpec = tween(100))
+                        Row(Modifier.animateItem(fadeInSpec = tween(Appearance.duration(140)), placementSpec = tween(Appearance.duration(160)), fadeOutSpec = tween(Appearance.duration(100)))
                             .padding(horizontal = 4.dp).fillMaxWidth().height(25.dp)
                             .controlSurface(bg, CompactShape).hoverable(interaction)
                             .pointerInput(p) {
@@ -176,7 +191,11 @@ internal fun Explorer(ws: Workspace) {
                                             if (dragging) {
                                                 val target = drop
                                                 drop = null
-                                                if (target != null && target !in tree.selected) tree.paste(target, true, !event.keyboardModifiers.isCtrlPressed)
+                                                if (target != null && target !in tree.selected) {
+                                                    val move = !event.keyboardModifiers.isCtrlPressed
+                                                    if (Appearance.current.confirmDrag) pendingDrop = target to move
+                                                    else tree.paste(target, true, move)
+                                                }
                                             } else if (!mods.isCtrlPressed && !mods.isShiftPressed) {
                                                 tree.select(p, false, false)
                                                 open(node, down.uptimeMillis - clicked < 450)
@@ -193,10 +212,15 @@ internal fun Explorer(ws: Workspace) {
                                         }
                                     }
                                 }
+                            }.drawBehind {
+                                if (prefs.treeGuides) repeat(node.depth) { level ->
+                                    val x = (13 + level * 15).dp.toPx()
+                                    drawLine(Line, Offset(x, 0f), Offset(x, size.height))
+                                }
                             }.padding(start = (6 + node.depth * 15).dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             if (node.directory) {
-                                val angle by animateFloatAsState(if (expanded) 90f else 0f, tween(140))
+                                val angle by animateFloatAsState(if (expanded) 90f else 0f, tween(Appearance.duration(140)))
                                 Icon("chevron-right", Muted, Modifier.size(15.dp).rotate(angle))
                             } else Spacer(Modifier.width(15.dp))
                             FileIcon(p, node.directory, expanded)
@@ -220,7 +244,22 @@ internal fun Explorer(ws: Workspace) {
                                     if (input.text.toString() != p.name) tree.perform(Operation.Rename, input.text.toString())
                                     focus.requestFocus()
                                 })
-                            } else Label(p.name, Modifier.weight(1f).padding(start = 6.dp), if (path == p) Accent else InkColor, path == p)
+                            } else {
+                                Box(Modifier.weight(1f).padding(start = 6.dp)) {
+                                    Label(node.label, if (hover && prefs.expandName) Modifier.basicMarquee(initialDelayMillis = 250) else Modifier,
+                                        if (path == p) Accent else InkColor, path == p)
+                                    if (hover && (!prefs.expandName || prefs.details)) {
+                                        val detail = remember(node, prefs.details) {
+                                            if (!prefs.details) p.toString() else p.toString() + "   " +
+                                                (if (node.directory) "" else "${node.bytes} B   ") +
+                                                java.text.DateFormat.getDateTimeInstance().format(java.util.Date(node.modified))
+                                        }
+                                        androidx.compose.ui.window.Popup(offset = IntOffset(0, with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.roundToPx() })) {
+                                            Label(detail, Modifier.controlSurface(Paper, outline = Line).padding(6.dp))
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -232,8 +271,8 @@ internal fun Explorer(ws: Workspace) {
                         add(Command("新建文件夹…") { tree.operation = Operation.Folder })
                         if (one != null) {
                             add(Command("重命名…", "F2") { tree.operation = Operation.Rename })
-                            add(Command("复制绝对路径") { clipboard.setText(AnnotatedString(one.toString())) })
-                            add(Command("复制相对路径") { clipboard.setText(AnnotatedString(base.relativize(one).toString())) })
+                            add(Command("复制绝对路径") { clipboard.setText(AnnotatedString(one.display(prefs.pathStyle))) })
+                            add(Command("复制相对路径") { clipboard.setText(AnnotatedString(base.relativize(one).display(prefs.relativeStyle))) })
                             add(Command("复制文件名") { clipboard.setText(AnnotatedString(one.name)) })
                         }
                         if (tree.selected.isNotEmpty()) {
@@ -252,6 +291,29 @@ internal fun Explorer(ws: Workspace) {
                         add(Command("打开其他文件夹…", run = ws::chooseFolder))
                     }
                     CommandPopup(point, commands) { menu = null }
+                }
+            }
+            if (prefs.outline && prefs.outlinePlace == "文件树下方")
+                ws.active?.let { Outline(it, Modifier.fillMaxWidth().heightIn(max = 170.dp)) }
+            pendingDrop?.let { (target, move) ->
+                val exit = remember { DialogExit() }
+                var skip by remember { mutableStateOf(false) }
+                val action = if (move) "移动" else "复制"
+                DesktopDialog("确认$action", 420.dp, 170.dp, exit, onDismiss = { pendingDrop = null }) {
+                    Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Label("将选中项${action}到 $target ？")
+                        ButtonText(if (skip) "✓ 不再询问" else "不再询问", active = skip) { skip = !skip }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            ButtonText("取消", onClick = exit::cancel)
+                            ButtonText(action, primary = true) { exit.finish {
+                                if (skip) scope.launch {
+                                    runCatching { Appearance.save(Appearance.current.change("confirmDrag", "false")) }
+                                        .onFailure { tree.error = "无法记住选择" }
+                                }
+                                tree.paste(target, true, move)
+                            } }
+                        }
+                    }
                 }
             }
             tree.operation?.takeUnless { it == Operation.Rename }?.let { op ->
@@ -300,6 +362,33 @@ internal fun Explorer(ws: Workspace) {
         if (hovered || dragging) {
             Box(Modifier.padding(vertical = 6.dp).width(2.dp).fillMaxHeight()
                 .background(if (dragging) Accent else Muted, CompactShape))
+        }
+    }
+}
+
+private fun Path.display(separator: String) = if (separator == "/" || separator == "\\")
+    toString().replace(java.io.File.separator, separator) else toString()
+
+@Composable
+internal fun Outline(editor: Editor, modifier: Modifier) {
+    val blocks = editor.doc.indexedScopes
+    if (blocks.isEmpty()) return
+    var expanded by remember { mutableStateOf(true) }
+    Column(modifier.background(Paper)) {
+        Label(if (expanded) "⌄  大纲" else "›  大纲",
+            Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(6.dp), bold = true)
+        if (expanded) {
+            val items = remember(blocks) { blocks.sortedBy { it.header } }
+            LazyColumn {
+                items(items) { block ->
+                    val hover = remember { MutableInteractionSource() }
+                    Label(block.title.trim(), Modifier.fillMaxWidth().choiceSurface(hover)
+                        .clickable(hover, indication = null) {
+                            editor.doc.select(block.header, block.header)
+                            editor.focus++
+                        }.padding(horizontal = 12.dp, vertical = 4.dp))
+                }
+            }
         }
     }
 }

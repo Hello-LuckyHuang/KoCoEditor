@@ -5,17 +5,17 @@ import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.helloluckyhuang.mytextediter.ui.components.*
+import java.nio.file.Path
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.svg.SVGDOM
-import java.nio.file.Path
 
 // The icon set and palette are finite. Skia parses each variant once on the UI thread.
 private object Lucide {
@@ -55,9 +55,9 @@ internal fun IconButton(name: String, label: String, active: Boolean = false, co
     val focused by source.collectIsFocusedAsState()
     val down by source.collectIsPressedAsState()
     val background = when {
-        down -> Color(0xFFBDD4DF)
+        down -> tone(Color(0xFFBDD4DF), 0xFF344D62)
         active -> Selected
-        hover || focused -> Color(0xFFE0E5EB)
+        hover || focused -> tone(Color(0xFFE0E5EB), 0xFF344D62)
         else -> Color.Transparent
     }
     TooltipArea(tooltip = {

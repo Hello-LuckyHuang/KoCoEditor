@@ -3,10 +3,10 @@ package com.helloluckyhuang.mytextediter.workspace
 import com.helloluckyhuang.mytextediter.editor.Span
 import com.helloluckyhuang.mytextediter.search.*
 import com.helloluckyhuang.mytextediter.text.TextFile
-import kotlinx.coroutines.*
 import java.nio.file.*
 import java.util.regex.Pattern
 import kotlin.io.path.name
+import kotlinx.coroutines.*
 
 internal data class Query(val text: String, val options: SearchOptions, val include: String, val exclude: String,
                           val ignore: Boolean, val quick: Boolean)
@@ -16,7 +16,7 @@ internal data class MatchedFile(val file: TextFile, val count: Int, val delimite
 internal data class Results(val rows: List<ResultRow>, val files: List<MatchedFile>, val visited: Int, val skipped: Int,
                             val truncated: Boolean = false)
 
-private class Rule(val base: Path, source: String) {
+internal class Rule(val base: Path, source: String) {
     val negated = source.startsWith('!')
     private val folder = source.endsWith('/')
     private val pattern = source.removePrefix("!").trimEnd('/')
@@ -74,7 +74,7 @@ internal suspend fun searchProject(root: Path, q: Query, progress: suspend (Int)
                     currentCoroutineContext().ensureActive()
                     if (path.name == ".git" || Files.isSymbolicLink(path)) continue
                     val folder = Files.isDirectory(path,LinkOption.NOFOLLOW_LINKS)
-                    if (ignored.lastOrNull { it.matches(path,folder) }?.negated == false || excludes.any { it.matches(path,folder) }) continue
+                    if (ignored.lastOrNull { it.matches(path,folder) }?.negated == false || excludes.lastOrNull { it.matches(path,folder) }?.negated == false) continue
                     if (folder) { pending.add(path to ignored); continue }
                     if (includes.isNotEmpty() && includes.none { it.matches(path,false) }) continue
                     visited++

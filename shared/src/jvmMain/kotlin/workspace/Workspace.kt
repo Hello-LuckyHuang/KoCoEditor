@@ -5,15 +5,18 @@ import androidx.compose.ui.input.key.*
 import com.helloluckyhuang.mytextediter.app.*
 import com.helloluckyhuang.mytextediter.editor.Span
 import com.helloluckyhuang.mytextediter.language.lsp.LanguageSnapshot
+import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.text.*
+import java.nio.file.*
 import kotlinx.coroutines.*
 import org.eclipse.lsp4j.Position
-import java.nio.file.*
 
 internal enum class Panel { Quick, Search, Replace }
 
 internal class Workspace(
-    val scope: CoroutineScope, initial: Loaded, val newWindow: () -> Unit, private val exit: () -> Unit
+    val scope: CoroutineScope, initial: Loaded, val newWindow: () -> Unit, private val exit: () -> Unit,
+    private val external: ((Loaded) -> Unit)? = null,
+    private val projectWindow: ((Path) -> Unit)? = null
 ) {
     private fun editor(data: Loaded) = Editor(scope, data, this)
     val tabs = mutableStateListOf<Editor>().apply {
@@ -58,7 +61,21 @@ internal class Workspace(
 
     private fun selectTab(tab: Editor) {
         active = tab
+        tab.lastUsed = System.nanoTime()
         tab.focus++
+    }
+
+    private fun trimTabs(replacePreview: Boolean = false) {
+        val limit = Appearance.current.tabLimit.toIntOrNull() ?: 0
+        val candidates = tabs.filter { it !== active && !it.pinned && !it.busy && !it.dirty &&
+            !it.doc.loadingEdit && !it.doc.hasPendingCommands && it.prompt == null }
+            .sortedBy { it.lastUsed }
+        val remove = candidates.filter { replacePreview && it.preview }.toMutableList()
+        if (limit > 0) remove += (candidates - remove.toSet()).take((tabs.size - limit - remove.size).coerceAtLeast(0))
+        if (remove.isNotEmpty()) {
+            tabs.removeAll(remove.toSet())
+            remove.forEach { it.dispose() }
+        }
     }
 
     fun newTab() {
@@ -66,10 +83,11 @@ internal class Workspace(
         val tab = editor(loadDocument(null))
         tabs.add(tab)
         activate(tab)
+        trimTabs()
     }
 
     fun open(target: Path, position: Position? = null, hit: Span? = null, pin: Boolean = false,
-             expected: TextFile? = null) {
+             expected: TextFile? = null, preview: Boolean = false) {
         if (blocked) return
         opening?.cancel()
         opening = scope.launch {
@@ -88,6 +106,11 @@ internal class Workspace(
                         return@launch
                     }
                 }
+                if (loaded != null && external != null && Appearance.current.externalWindow &&
+                    root?.let { !path.startsWith(it) } == true && hit == null && position == null) {
+                    external(loaded)
+                    return@launch
+                }
                 val placeholder = active?.takeIf {
                     tabs.size == 1 && it.path == null && !it.pinned && !it.dirty && it.doc.file.size == 0L &&
                         !it.doc.loadingEdit && !it.doc.hasPendingCommands
@@ -95,7 +118,9 @@ internal class Workspace(
                 val tab = existing ?: editor(checkNotNull(loaded)).also { tabs.add(it) }
                 if (placeholder != null) { tabs.remove(placeholder); placeholder.dispose() }
                 if (pin) tab.pinned = true
+                if (existing == null || !preview || pin) tab.preview = preview && !pin
                 selectTab(tab)
+                trimTabs(tab.preview)
                 val file = tab.doc.file
                 val range = if (position != null && file.size <= FULL_ANALYSIS_LIMIT) withContext(Dispatchers.IO) {
                     val byte = LanguageSnapshot(file).byteAt(position)
@@ -119,17 +144,21 @@ internal class Workspace(
 
     fun closeWindow() {
         if (prompt != null) { dismiss(); return }
-        closeTabs(tabs.toList(), true)
+        if (Appearance.current.confirmExit) prompt = Prompt.Exit { closeTabs(tabs.toList(), true) }
+        else closeTabs(tabs.toList(), true)
     }
 
     fun closeTabs(items: List<Editor>, window: Boolean = false) {
         if (blocked || !window && items.isEmpty()) return
         opening?.cancel()
         val previous = active
+        val recover = window && Appearance.current.hotExit
         val pending = ArrayDeque(items)
+        fun skip(tab: Editor) = !tab.dirty || !window && Appearance.current.discard ||
+            recover && !tab.external && tab.doc.file.size <= DRAFT_LIMIT
         // Keep all tabs alive until every save prompt has been resolved.
         fun advance() {
-            while (pending.isNotEmpty() && !pending.first().dirty && !pending.first().doc.loadingEdit &&
+            while (pending.isNotEmpty() && skip(pending.first()) && !pending.first().doc.loadingEdit &&
                 !pending.first().busy && !pending.first().doc.hasPendingCommands) pending.removeFirst()
             val next = pending.removeFirstOrNull()
             if (next != null) {
@@ -138,12 +167,21 @@ internal class Workspace(
                 return
             }
             if (window) {
-                if (root == null) { exit(); return }
+                if (root == null && tabs.isEmpty() && !Appearance.current.restore) { exit(); return }
                 changing = true
+                tabs.forEach { it.doc.lock(true) }
                 scope.launch {
-                    try { storeSession() }
-                    catch (e: Exception) { active?.status = e.message ?: "会话保存失败" }
-                    finally { exit() }
+                    try {
+                        val drafts = tabs.filter { it.dirty && recover && skip(it) }
+                        drafts.forEach { it.storeDraft() }
+                        storeSession()
+                        tabs.filter { it !in drafts }.forEach { it.clearDraft() }
+                        exit()
+                    } catch (e: Exception) {
+                        changing = false
+                        tabs.forEach { it.doc.lock(false) }
+                        message("未能保存会话，窗口已保留：" + e.message.orEmpty())
+                    }
                 }
                 return
             }
@@ -151,10 +189,11 @@ internal class Workspace(
             for (tab in items) {
                 tab.path?.let { closed.addLast(it) }
                 if (closed.size > 30) closed.removeFirst()
+                tab.clearDraft()
                 tab.dispose()
             }
             canReopen = closed.isNotEmpty()
-            refocus()
+            if (tabs.isEmpty() && root == null && Appearance.current.closeEmpty) closeTabs(emptyList(), true) else refocus()
         }
         advance()
     }
@@ -202,7 +241,7 @@ internal class Workspace(
             finally {
                 fun deleted(file: Path) = moved.any { file.startsWith(it) }
                 val (discard, restore) = affected.partition { tab -> tab.path?.let(::deleted) == true }
-                discard.forEach { it.dispose() }
+                discard.forEach { it.clearDraft(); it.dispose() }
                 if (restore.isNotEmpty()) {
                     restore.forEach { it.doc.lock(false) }
                     val remaining = order.filterNot { it in discard }
@@ -227,8 +266,33 @@ internal class Workspace(
         prompt = Prompt.Choose(false, folder = true) { folder -> openProject(folder, after) }
     }
 
+    fun dropped(folder: Path) {
+        if (blocked) return
+        when (Appearance.current.folderDrop) {
+            "打开" -> openProject(folder)
+            "忽略" -> return
+            else -> prompt = Prompt.Folder(folder, true) { if (it == "打开") openProject(folder) }
+        }
+    }
+
     fun openProject(folder: Path, after: Panel? = null) {
         if (blocked) return
+        if (root != null && root != folder && projectWindow != null && after == null) {
+            when (Appearance.current.folderWindow) {
+                "当前窗口" -> Unit
+                "新窗口" -> return projectWindow.invoke(folder)
+                else -> {
+                    prompt = Prompt.Folder(folder, false) {
+                        if (it == "新窗口") projectWindow.invoke(folder) else openHere(folder, null)
+                    }
+                    return
+                }
+            }
+        }
+        openHere(folder, after)
+    }
+
+    private fun openHere(folder: Path, after: Panel?) {
         changing = true
         scope.launch {
             try {
@@ -249,7 +313,7 @@ internal class Workspace(
         root = folder
         sidebar = folder != null
         tree.reset(folder)
-        if (folder != null) scope.launch {
+        if (folder != null && Appearance.current.recentDirs) scope.launch {
             try { ProjectHistory.record(folder) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { active?.status = "无法记录最近项目：${e.message.orEmpty()}" }

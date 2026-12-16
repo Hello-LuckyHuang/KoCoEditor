@@ -13,19 +13,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.helloluckyhuang.mytextediter.app.Prompt
+import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.ui.components.*
 import com.helloluckyhuang.mytextediter.workspace.ProjectHistory
 import com.helloluckyhuang.mytextediter.workspace.Workspace
-import kotlinx.coroutines.*
 import java.nio.file.Path
 import kotlin.random.Random
+import kotlinx.coroutines.*
 
 internal val LocalProjectWindows = staticCompositionLocalOf<Map<Workspace, () -> Unit>> { emptyMap() }
 
@@ -97,7 +98,7 @@ private fun ProjectPopup(ws: Workspace, offset: Int, dismiss: () -> Unit) {
     var error by remember { mutableStateOf("") }
     suspend fun refresh(remove: Path? = null) {
         try {
-            history = if (remove == null) ProjectHistory.recent() else ProjectHistory.record(remove, remove = true)
+            history = if (!Appearance.current.recentDirs) emptyList() else if (remove == null) ProjectHistory.recent() else ProjectHistory.record(remove, remove = true)
             error = ""
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = "无法更新最近项目" }
@@ -138,7 +139,7 @@ private fun ProjectPopup(ws: Workspace, offset: Int, dismiss: () -> Unit) {
                 else -> false
             }
         }) {
-        Box(Modifier.width(398.dp).heightIn(max = 525.dp).controlSurface(Color.White, Island, Line).padding(5.dp)) {
+        Box(Modifier.width(398.dp).heightIn(max = 525.dp).controlSurface(Surface, Island, Line).padding(5.dp)) {
             LazyColumn(Modifier.fillMaxWidth().padding(end = 9.dp), state = list) {
                 itemsIndexed(entries) { i, entry ->
                     entry.section?.let { section ->

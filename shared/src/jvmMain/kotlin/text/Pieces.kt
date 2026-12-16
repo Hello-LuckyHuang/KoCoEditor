@@ -43,6 +43,19 @@ internal class Piece(
         if (to > after) right?.visit(maxOf(0L, from - after), to - after, action)
     }
 
+    fun modified(from: Long, to: Long): Boolean {
+        var changed = false
+        var expected = if (from == 0L) 0L else -1L
+        var skip = from > 0
+        visit(maxOf(0L, from - 1), to) { data, pos, len ->
+            if (data != null && (!skip || len > 1)) changed = true
+            skip = false
+            if (expected >= 0L && pos != expected) changed = true
+            expected = if (data == null) pos + len else -1L
+        }
+        return changed
+    }
+
     fun read(source: FileChannel?, offset: Long, dest: ByteBuffer) {
         visit(offset, offset + dest.remaining()) { data, pos, len ->
             if (data != null) dest.put(data, pos.toInt(), len.toInt())

@@ -3,9 +3,10 @@ package com.helloluckyhuang.mytextediter.ui
 import androidx.compose.runtime.*
 import com.helloluckyhuang.mytextediter.app.PaletteMode
 import com.helloluckyhuang.mytextediter.search.SearchOptions
+import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.workspace.*
-import kotlinx.coroutines.*
 import java.nio.file.Path
+import kotlinx.coroutines.*
 
 internal enum class SearchArea(val label: String) {
     All("全部"), Files("文件"), Scopes("作用域"), Commands("命令"), Text("文本")
@@ -16,7 +17,7 @@ internal class PaletteRow(
     val icon: String = "chevron-right", val run: () -> Unit
 )
 
-private fun commandRows(ws: Workspace, shortcuts: Boolean): List<PaletteRow> = buildList {
+internal fun commandRows(ws: Workspace, shortcuts: Boolean): List<PaletteRow> = buildList {
     fun addItem(group: String, item: MenuItem) {
         if (item.children.isNotEmpty()) {
             item.children.forEach { addItem(group + " › " + item.title, it) }
@@ -42,7 +43,11 @@ internal fun paletteResults(ws: Workspace, mode: PaletteMode, area: SearchArea, 
     }
     val tabs = remember(ws) { ws.tabs.sortedBy { it !== ws.active } }
     val opened = remember(tabs) { tabs.mapNotNull { it.path }.toSet() }
-    val local = remember(area, query, mode) {
+    var recent by remember { mutableStateOf<List<Path>>(emptyList()) }
+    if (everywhere && Appearance.current.recentFiles) LaunchedEffect(ws) {
+        recent = runCatching { FileHistory.recent() }.getOrDefault(emptyList())
+    }
+    val local = remember(area, query, mode, recent) {
         buildList {
             if (area == SearchArea.All || area == SearchArea.Files) {
                 for (tab in tabs) {
@@ -52,6 +57,8 @@ internal fun paletteResults(ws: Workspace, mode: PaletteMode, area: SearchArea, 
                     if (fuzzy(detail, query) != null)
                         add(PaletteRow(name, "已打开 · $detail", path = path, icon = "file") { ws.activate(tab) })
                 }
+                for (path in recent) if (path !in opened && fuzzy(path.toString(), query) != null)
+                    add(PaletteRow(path.fileName.toString(), "最近 · $path", path = path, icon = "file") { ws.open(path) })
             }
             if (area == SearchArea.Commands || area == SearchArea.All && query.isNotEmpty()) {
                 addAll(commands.filter { row ->
@@ -91,7 +98,7 @@ internal fun paletteResults(ws: Workspace, mode: PaletteMode, area: SearchArea, 
         if (!scan) return@LaunchedEffect
         delay(if (text) 260 else 130)
         try {
-            val request = Query(query, SearchOptions(false, false, false), "", "build,node_modules,.gradle,.idea", true, !text)
+            val request = Query(query, SearchOptions(false, false, false), "", Appearance.current.exclusions, true, !text)
             val (rows, note) = withContext(Dispatchers.IO) {
                 val result = searchProject(root, request) {}
                 val files = result.files.associateBy { it.file.path }

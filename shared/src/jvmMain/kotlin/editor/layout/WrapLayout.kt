@@ -1,19 +1,34 @@
 package com.helloluckyhuang.mytextediter.editor.layout
 
+import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.settings.DEFAULT_FONT
+import com.helloluckyhuang.mytextediter.text.characters
 import com.helloluckyhuang.mytextediter.text.DisplayColumns
+import com.helloluckyhuang.mytextediter.text.graphemeFloor
 import com.helloluckyhuang.mytextediter.text.Page
 import com.helloluckyhuang.mytextediter.text.Row
 import com.helloluckyhuang.mytextediter.text.TAB_SIZE
-import com.helloluckyhuang.mytextediter.text.characters
-import com.helloluckyhuang.mytextediter.text.graphemeFloor
 import com.helloluckyhuang.mytextediter.text.visualEnd
+import java.nio.charset.Charset
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.paragraph.*
-import java.nio.charset.Charset
 
 internal fun fontFallbacks(family: String) =
     arrayOf(family, DEFAULT_FONT, "Microsoft YaHei UI", "Segoe UI Emoji").distinct().toTypedArray()
+
+internal fun TextStyle.applyTypography(comment: Boolean) {
+    val settings = Appearance.current
+    fontStyle = org.jetbrains.skia.FontStyle(when (settings.weight) {
+        "300" -> org.jetbrains.skia.FontWeight.LIGHT
+        "500" -> org.jetbrains.skia.FontWeight.MEDIUM
+        "600" -> org.jetbrains.skia.FontWeight.SEMI_BOLD
+        "700" -> org.jetbrains.skia.FontWeight.BOLD
+        else -> org.jetbrains.skia.FontWeight.NORMAL
+    }, org.jetbrains.skia.FontWidth.NORMAL,
+        if (comment && settings.italic) org.jetbrains.skia.FontSlant.ITALIC else org.jetbrains.skia.FontSlant.UPRIGHT)
+    addFontFeature(org.jetbrains.skia.FontFeature("liga", settings.ligatures))
+    addFontFeature(org.jetbrains.skia.FontFeature("calt", settings.ligatures))
+}
 
 // Native objects belong to a single layout pass. Only UTF-16 break positions
 // are cached between worker threads, never a Paragraph or a FontCollection.
@@ -22,6 +37,7 @@ internal class TextLayout(font: String, size: Float) : AutoCloseable {
     private val text = TextStyle().apply {
         fontFamilies = fontFallbacks(font)
         fontSize = size
+        applyTypography(false)
         color = 0xFF203241.toInt()
     }
     private val style = ParagraphStyle().apply {

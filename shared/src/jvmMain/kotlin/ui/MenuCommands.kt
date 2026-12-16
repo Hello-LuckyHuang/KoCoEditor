@@ -1,14 +1,15 @@
 package com.helloluckyhuang.mytextediter.ui
 
 import com.helloluckyhuang.mytextediter.app.*
+import com.helloluckyhuang.mytextediter.app.sendRequest
 import com.helloluckyhuang.mytextediter.editor.*
 import com.helloluckyhuang.mytextediter.language.lsp.Feature
 import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.settings.EditorSettings
 import com.helloluckyhuang.mytextediter.workspace.*
+import java.nio.file.Path
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import java.nio.file.Path
 
 internal enum class MainMenu(val label: String) {
     File("文件"), Edit("编辑"), Selection("选择"), View("查看"),
@@ -59,6 +60,7 @@ private class MenuBuilder(val ws: Workspace) {
 }
 
 internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuilder(ws).apply {
+    val vscode = Appearance.current.keymap == "VS Code"
     val tab = ws.active
     val path = tab?.path
     val root = ws.root
@@ -78,7 +80,7 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
             submenu("首选项") {
                 item("设置…", "Ctrl+,", action = ws::settings)
                 item("键盘快捷方式") { ws.prompt = Prompt.Palette(PaletteMode.Shortcuts) }
-                document("关键词高亮…", "Ctrl+Shift+K") { configure(false) }
+                document("关键词高亮…", if (vscode) "" else "Ctrl+Shift+K") { configure(false) }
                 document("语言服务器配置…") { configure(true) }
             }
             section()
@@ -107,7 +109,7 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
             submenu("行操作") {
                 document("在上方插入行", "Ctrl+Shift+Enter", true) { doc.insertLine(true) }
                 document("在下方插入行", "Ctrl+Enter", true) { doc.insertLine(false) }
-                line("删除行", "Ctrl+Shift+L", LineAction.Delete)
+                line("删除行", if (vscode) "Ctrl+Shift+K" else "Ctrl+Shift+L", LineAction.Delete)
                 section()
                 line("增加缩进", "Tab", LineAction.Indent)
                 line("减少缩进", "Shift+Tab", LineAction.Outdent)
@@ -133,8 +135,8 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
             section()
             document("向上添加光标", "Ctrl+Alt+↑") { doc.addVertical(-1) }
             document("向下添加光标", "Ctrl+Alt+↓") { doc.addVertical(1) }
-            document("添加下一处匹配", "Ctrl+Alt+D") { doc.selectOccurrences(false) }
-            document("选择全部匹配", "Ctrl+F2") { doc.selectOccurrences(true) }
+            document("添加下一处匹配", if (vscode) "Ctrl+D" else "Ctrl+Alt+D") { doc.selectOccurrences(false) }
+            document("选择全部匹配", if (vscode) "Ctrl+Shift+L" else "Ctrl+F2") { doc.selectOccurrences(true) }
             document("移除其他光标", "Esc") { doc.clearSelection() }
         }
         MainMenu.View -> {
@@ -151,7 +153,7 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
                 section()
                 display("粘性滚动", settings.sticky) { it.copy(sticky = !it.sticky) }
                 display("缩进引导线", settings.guides) { it.copy(guides = !it.guides) }
-                display("显示不可见字符", settings.showWhitespace) { it.copy(showWhitespace = !it.showWhitespace) }
+                display("显示不可见字符", settings.showWhitespace) { it.copy(showWhitespace = !it.showWhitespace).change("spaces", if (it.showWhitespace) "关闭" else "始终") }
             }
             display("自动换行", settings.wrap) { it.copy(wrap = !it.wrap) }
             document("折叠或展开作用域", "Ctrl+Shift+-") { doc.toggleFold() }
@@ -171,6 +173,8 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
             item("在资源管理器中显示", enabled = path != null) { path?.let { ws.tree.system(it, "reveal") } }
         }
         MainMenu.Run -> {
+            if (path?.fileName?.toString()?.substringAfterLast('.')?.lowercase() in listOf("http", "rest"))
+                document("发送光标所在的 HTTP 请求") { sendRequest() }
             item("启动或重启语言服务", enabled = path != null) { tab?.let { it.stopServer(); it.language() } }
             item("停止语言服务", enabled = tab?.code != null) { tab?.stopServer() }
             section()

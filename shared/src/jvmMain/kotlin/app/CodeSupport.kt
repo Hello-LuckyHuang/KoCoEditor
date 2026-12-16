@@ -3,7 +3,6 @@ package com.helloluckyhuang.mytextediter.app
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.toArgb
 import com.helloluckyhuang.mytextediter.editor.Mark
-import com.helloluckyhuang.mytextediter.language.Syntax
 import com.helloluckyhuang.mytextediter.language.lsp.Answer
 import com.helloluckyhuang.mytextediter.language.lsp.Feature
 import com.helloluckyhuang.mytextediter.language.lsp.LanguageSnapshot
@@ -11,16 +10,17 @@ import com.helloluckyhuang.mytextediter.language.lsp.LspEvents
 import com.helloluckyhuang.mytextediter.language.lsp.LspSession
 import com.helloluckyhuang.mytextediter.language.lsp.positionAt
 import com.helloluckyhuang.mytextediter.language.lsp.sameDocument
+import com.helloluckyhuang.mytextediter.language.Syntax
 import com.helloluckyhuang.mytextediter.text.FULL_ANALYSIS_LIMIT
 import com.helloluckyhuang.mytextediter.text.TextFile
+import java.net.URI
+import java.nio.file.Path
 import kotlinx.coroutines.*
 import kotlinx.coroutines.future.await
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.DocumentHighlightKind
 import org.eclipse.lsp4j.Position
-import java.net.URI
-import java.nio.file.Path
 
 internal data class Suggestion(val label: String, val from: Long, val to: Long, val insert: String)
 
@@ -38,6 +38,15 @@ internal class CodeSupport(
         private set
     var badge by mutableStateOf("LSP 启动中")
         private set
+    var hints by mutableStateOf<Map<Long, String>>(emptyMap())
+        private set
+    override fun hints(version: Int, hints: List<org.eclipse.lsp4j.InlayHint>) = ui {
+        val snap = snapshot ?: return@ui
+        if (revision != version || snap.file !== editor.doc.file) return@ui
+        this.hints = hints.groupBy { snap.byteAt(org.eclipse.lsp4j.Position(it.position.line, 0)) }.mapValues { (_, items) ->
+            items.joinToString("  ") { hint -> hint.label.left ?: hint.label.right.orEmpty().joinToString("") { it.value } }.take(240)
+        }
+    }
     var problems by mutableStateOf(emptyList<Mark>())
         private set
     private var items = emptyList<Diagnostic>()
@@ -73,7 +82,7 @@ internal class CodeSupport(
                 else -> Syntax.KEY
             }
             val start = snap.byteAt(it.range.start)
-            Mark(start, maxOf(start + 1, snap.byteAt(it.range.end)), color.toArgb())
+            Mark(start, maxOf(start + 1, snap.byteAt(it.range.end)), color.toArgb(), it.message.orEmpty().lineSequence().first().take(200))
         }
         badge = if (items.isEmpty()) "LSP 就绪" else "LSP · ${items.size} 个问题"
     }
@@ -155,6 +164,7 @@ internal class CodeSupport(
             }
             if (closed || editor.doc.file !== file) return@launch
             if (snapshot !== snap || saved) {
+                hints = emptyMap()
                 snapshot = snap
                 revision++
                 if (revision == 1) session.start(snap.text, revision) else session.sync(snap.text, revision, saved)

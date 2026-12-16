@@ -16,7 +16,7 @@ internal data class Encoding(val charset: Charset, val bom: Int) {
 // boundary) so the output channel position also gives the new byte offset.
 internal fun transcode(
     root: Piece?, source: FileChannel?, dest: FileChannel, file: TextFile,
-    encoding: Encoding, newline: String?, caret: Long
+    encoding: Encoding, newline: String?, caret: Long, options: SaveOptions = SaveOptions()
 ): Long {
     val signature = when (encoding.bom) {
         3 -> byteArrayOf(-17, -69, -65)
@@ -28,6 +28,20 @@ internal fun transcode(
     val writer = OutputStreamWriter(Channels.newOutputStream(dest), encoding.charset.newEncoder()).buffered()
     var offset = file.bom.toLong()
     var cr = false
+    var mapped = -1L
+    var lastBreak = false
+    var pending = 0L
+    val unit = if (encoding.charset == Charsets.UTF_16BE || encoding.charset == Charsets.UTF_16LE) 2 else 1
+    // A whitespace run can cross both a buffer boundary and the caret.
+    // Rewind only the temporary output, keeping memory independent of line length.
+    fun trimPending() {
+        if (pending == 0L) return
+        writer.flush()
+        val end = dest.position() - pending * unit
+        dest.truncate(end)
+        if (mapped > end) mapped = end
+        pending = 0
+    }
     val chars = CharArray(16384)
     fun writeUntil(limit: Long) {
         val input = object : InputStream() {
@@ -50,21 +64,39 @@ internal fun transcode(
             val count = reader.read(chars)
             if (count < 0) break
             var start = 0
-            if (newline != null) for (i in 0 until count) {
+            for (i in 0 until count) {
                 val c = chars[i]
                 if (c == '\r' || c == '\n') {
-                    writer.write(chars, start, i - start)
-                    if (!cr || c != '\n') writer.write(newline)
+                    if (options.trim) {
+                        var end = i
+                        while (end > start && (chars[end - 1] == ' ' || chars[end - 1] == '\t')) end--
+                        if (end == start) trimPending() else pending = 0
+                        writer.write(chars, start, end - start)
+                    } else writer.write(chars, start, i - start)
+                    if (newline == null) writer.write(c.code)
+                    else if (!cr || c != '\n') writer.write(newline)
                     start = i + 1
-                }
+                    lastBreak = true
+                } else if (!options.trim || c != ' ' && c != '\t') lastBreak = false
                 cr = c == '\r'
+            }
+            if (options.trim) {
+                var end = count
+                while (end > start && (chars[end - 1] == ' ' || chars[end - 1] == '\t')) end--
+                if (end > start) pending = 0
+                pending += count - end
             }
             writer.write(chars, start, count - start)
         }
         writer.flush()
     }
     writeUntil(caret)
-    val mapped = dest.position()
+    mapped = dest.position()
     writeUntil(file.size)
+    trimPending()
+    if (!lastBreak && options.append != null && dest.position() > encoding.bom) {
+        writer.write(newline ?: options.append)
+        writer.flush()
+    }
     return mapped
 }

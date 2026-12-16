@@ -8,13 +8,22 @@ import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.text.atColumn
 import com.helloluckyhuang.mytextediter.text.column
 
+private const val chineseOpen = "（【《「『〈〔"
+internal const val chineseClose = "）】》」』〉〕"
+internal fun Char.pairedEnd() = partner() ?: chineseClose.getOrNull(chineseOpen.indexOf(this))
+internal fun DocumentState.pairEnabled(c: Char) = when {
+    c in chineseOpen || c in chineseClose || c in "“”‘’" -> Appearance.current.chinese && languageId == "markdown"
+    c.quoteEnd() != null -> Appearance.current.quotes
+    else -> Appearance.current.pairs
+}
+
 internal fun DocumentState.typeText(value: String) = enqueue {
     if (secondary.isNotEmpty()) return@enqueue editMany(value, typing = true)
     val c = value.singleOrNull()
-    if (!Appearance.current.pairs || c == null) return@enqueue insertNow(value)
+    if (c == null || !pairEnabled(c)) return@enqueue insertNow(value)
     val quote = c.quoteEnd()
-    val close = quote ?: c.partner()
-    val closing = c in CLOSE || c == '”' || c == '’' || quote == c
+    val close = quote ?: c.pairedEnd()
+    val closing = c in CLOSE || c in chineseClose || c == '”' || c == '’' || quote == c
     when {
         close != null && start < end -> surround(c, close)
         start < end || close == null && !closing -> insertNow(value)

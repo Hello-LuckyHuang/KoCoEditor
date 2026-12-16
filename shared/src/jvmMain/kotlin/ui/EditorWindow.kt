@@ -6,6 +6,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
@@ -22,17 +23,22 @@ import com.helloluckyhuang.mytextediter.app.Action
 import com.helloluckyhuang.mytextediter.app.CodeSupport
 import com.helloluckyhuang.mytextediter.app.Editor
 import com.helloluckyhuang.mytextediter.app.StartupTrace
+import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.mytextediter.text.FULL_ANALYSIS_LIMIT
 import com.helloluckyhuang.mytextediter.ui.components.Accent
-import com.helloluckyhuang.mytextediter.ui.components.controlSurface
-import com.helloluckyhuang.mytextediter.ui.components.choiceSurface
 import com.helloluckyhuang.mytextediter.ui.components.ButtonText
+import com.helloluckyhuang.mytextediter.ui.components.choiceSurface
+import com.helloluckyhuang.mytextediter.ui.components.controlSurface
 import com.helloluckyhuang.mytextediter.ui.components.Field
 import com.helloluckyhuang.mytextediter.ui.components.InkColor
 import com.helloluckyhuang.mytextediter.ui.components.Label
 import com.helloluckyhuang.mytextediter.ui.components.Line
 import com.helloluckyhuang.mytextediter.ui.components.Paper
+import com.helloluckyhuang.mytextediter.ui.components.Surface
+import com.helloluckyhuang.mytextediter.ui.components.tone
 import com.helloluckyhuang.mytextediter.ui.editor.UnifiedTextBox
 import com.helloluckyhuang.mytextediter.ui.explorer.Explorer
+import com.helloluckyhuang.mytextediter.ui.explorer.Outline
 import com.helloluckyhuang.mytextediter.ui.explorer.WorkspacePanel
 import com.helloluckyhuang.mytextediter.workspace.*
 
@@ -62,7 +68,7 @@ internal fun CommandPopup(offset: IntOffset, commands: List<Command>, dismiss: (
                 else -> false
             }
         }) {
-        Column(Modifier.width(280.dp).heightIn(max = 520.dp).controlSurface(Color.White, Island, Line).verticalScroll(rememberScrollState()).padding(4.dp)) {
+        Column(Modifier.width(280.dp).heightIn(max = 520.dp).controlSurface(Surface, Island, Line).verticalScroll(rememberScrollState()).padding(4.dp)) {
             commands.forEachIndexed { i, cmd ->
                 val source = remember { MutableInteractionSource() }
                 Row(Modifier.fillMaxWidth().height(28.dp)
@@ -70,8 +76,8 @@ internal fun CommandPopup(offset: IntOffset, commands: List<Command>, dismiss: (
                     .clickable(source, indication = null) { apply(cmd) }.padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(23.dp)) { commandIcon(cmd.name)?.let { Icon(it) } }
-                    Label(cmd.name, Modifier.weight(1f))
-                    Label(cmd.key, color = Color(0xFF607583))
+                    Label(uiText(cmd.name), Modifier.weight(1f))
+                    Label(cmd.key, color = tone(Color(0xFF607583), 0xFFA1AEBC))
                 }
             }
         }
@@ -82,7 +88,7 @@ internal fun CommandPopup(offset: IntOffset, commands: List<Command>, dismiss: (
 internal fun CompletionPopup(client: CodeSupport, offset: IntOffset) {
     Popup(alignment = Alignment.TopStart, offset = offset, onDismissRequest = client::dismiss,
         properties = PopupProperties(focusable = false)) {
-        Column(Modifier.widthIn(200.dp, 480.dp).controlSurface(Color.White, Island, Line).padding(3.dp)) {
+        Column(Modifier.widthIn(200.dp, 480.dp).controlSurface(Surface, Island, Line).padding(3.dp)) {
             client.choices.forEachIndexed { i, item ->
                 ButtonText(item.label, active = i == client.choice) {
                     client.choice = i
@@ -94,7 +100,7 @@ internal fun CompletionPopup(client: CodeSupport, offset: IntOffset) {
 }
 
 @Composable
-private fun Menus(ws: Workspace, trace: StartupTrace?) {
+private fun FrameWindowScope.Menus(ws: Workspace, trace: StartupTrace?) {
     val e = ws.active
     var open by remember { mutableStateOf("") }
     val offset = with(androidx.compose.ui.platform.LocalDensity.current) { 27.dp.roundToPx() }
@@ -108,15 +114,29 @@ private fun Menus(ws: Workspace, trace: StartupTrace?) {
             else if (!ws.blocked) open = "项目"
         }
         Box(Modifier.padding(horizontal = 5.dp).width(1.dp).height(15.dp).background(Line))
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
             for (menu in MainMenu.entries) Box {
-                ButtonText(menu.label, open == menu.label) { if (!ws.blocked) open = menu.label }
+                ButtonText(uiText(menu.label), open == menu.label) { if (!ws.blocked) open = menu.label }
                 if (open == menu.label) {
                     MainMenuPopup(offset, menuItems(ws, menu), switch = { step ->
                         open = MainMenu.entries[(menu.ordinal + step).mod(MainMenu.entries.size)].label
                     }) { open = ""; ws.refocus() }
                 }
             }
+        }
+        if (window.isUndecorated) {
+            fun maximize() {
+                window.extendedState = if (window.extendedState == java.awt.Frame.MAXIMIZED_BOTH)
+                    java.awt.Frame.NORMAL else java.awt.Frame.MAXIMIZED_BOTH
+            }
+            WindowDraggableArea(Modifier.weight(0.42f).height(29.dp)) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Label(e?.path?.fileName?.toString() ?: com.helloluckyhuang.mytextediter.app.NAME, color = Muted)
+                }
+            }
+            ButtonText("—") { window.extendedState = java.awt.Frame.ICONIFIED }
+            ButtonText("□", onClick = ::maximize)
+            IconButton("x", "关闭窗口", onClick = ws::closeWindow)
         }
     }
 }
@@ -162,46 +182,86 @@ private fun SearchBar(e: Editor) {
 @Composable
 internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) {
     val editor = ws.active
+    val prefs = Appearance.current
+    if (editor != null) {
+        if (prefs.recentFiles && trace == null) LaunchedEffect(editor.path) {
+            val path = editor.path ?: return@LaunchedEffect
+            withFrameNanos { }
+            try { FileHistory.record(path) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { editor.status = "无法更新最近文件" }
+        }
+        if (prefs.autoLsp && ws.root != null && editor.doc.featuresReady) LaunchedEffect(editor, editor.path, editor.doc.languageId) {
+            if (editor.path != null && editor.code == null &&
+                editor.doc.file.size <= FULL_ANALYSIS_LIMIT) editor.language()
+        }
+        if (prefs.autoSave != "关闭") AutoSave(editor, prefs.autoSave)
+    }
     LaunchedEffect(ws) {
         withFrameNanos {}
         withFrameNanos {}
         ws.monitor()
     }
+    val dockSearch = ws.panel != null && ws.panel != Panel.Quick &&
+        (prefs.findPlace == "侧栏" || prefs.findPlace == "随键位方案" && prefs.keymap == "VS Code")
     Column(Modifier.fillMaxSize().background(Chrome).onPreviewKeyEvent(ws::key).onKeyEvent { editor?.key(it, false) == true }) {
         Menus(ws, trace)
         Row(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp, start = 6.dp, end = 6.dp, bottom = 2.dp)) {
-            AnimatedVisibility(ws.sidebar,
-                enter = expandHorizontally(tween(165), expandFrom = Alignment.Start) + fadeIn(tween(110)),
-                exit = shrinkHorizontally(tween(145), shrinkTowards = Alignment.Start) + fadeOut(tween(115))) {
+            if (dockSearch) ws.panel?.let { WorkspacePanel(ws, it, docked = true) }
+            AnimatedVisibility(ws.sidebar && !dockSearch,
+                enter = expandHorizontally(tween(Appearance.duration(165)), expandFrom = Alignment.Start) + fadeIn(tween(Appearance.duration(110))),
+                exit = shrinkHorizontally(tween(Appearance.duration(145)), shrinkTowards = Alignment.Start) + fadeOut(tween(Appearance.duration(115)))) {
                 Row { Explorer(ws) }
             }
-            Column(Modifier.weight(1f).fillMaxHeight().clip(Island).background(Color.White)) {
+            Column(Modifier.weight(1f).fillMaxHeight().clip(Island).background(Surface)) {
                 AnimatedVisibility(editor != null,
-                    enter = expandVertically(tween(140), expandFrom = Alignment.Top) + fadeIn(tween(120)),
-                    exit = shrinkVertically(tween(140), shrinkTowards = Alignment.Top) + fadeOut(tween(100))) {
+                    enter = expandVertically(tween(Appearance.duration(140)), expandFrom = Alignment.Top) + fadeIn(tween(Appearance.duration(120))),
+                    exit = shrinkVertically(tween(Appearance.duration(140)), shrinkTowards = Alignment.Top) + fadeOut(tween(Appearance.duration(100)))) {
                     TabStrip(ws, trace)
                 }
                 if (editor == null) EmptyWorkspace(ws, trace)
                 else key(editor) { EditorContent(editor, trace) }
             }
         }
-        if (editor != null) key(editor.doc) { StatusBar(editor) } else Spacer(Modifier.height(4.dp))
+        if (editor != null && Appearance.current.statusBar) key(editor.doc) { StatusBar(editor) } else Spacer(Modifier.height(4.dp))
     }
     WorkspaceProgress(ws.changing && ws.panel == null)
     ws.prompt?.let { prompt -> key(prompt) { EditorDialog(ws, prompt) } }
-    ws.panel?.let { WorkspacePanel(ws, it) }
+    if (!dockSearch) ws.panel?.let { WorkspacePanel(ws, it) }
 }
 
 @Composable
 private fun ColumnScope.EditorContent(editor: Editor, trace: StartupTrace?) {
-    if (editor.external) Row(Modifier.fillMaxWidth().padding(5.dp, 3.dp).controlSurface(Color(0xFFFFF2D7)), verticalAlignment = Alignment.CenterVertically) {
+    if (editor.external) Row(Modifier.fillMaxWidth().padding(5.dp, 3.dp).controlSurface(tone(Color(0xFFFFF2D7), 0xFF594628)), verticalAlignment = Alignment.CenterVertically) {
         Label("磁盘文件已更改或移除", Modifier.weight(1f).padding(start = 10.dp))
         ButtonText("重新加载") { editor.workspace.reload(editor) }
         ButtonText("稍后提醒") { editor.external = false }
     }
     if (editor.search) SearchBar(editor)
     Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
-    UnifiedTextBox(editor, Modifier.weight(1f).fillMaxWidth(), trace)
+    val prefs = Appearance.current
+    val response = editor.responseEditor
+    if (response != null) {
+        Row(Modifier.weight(1f).fillMaxWidth()) {
+            UnifiedTextBox(editor, Modifier.weight(1f).fillMaxHeight(), trace)
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                Row(Modifier.fillMaxWidth().background(Paper), verticalAlignment = Alignment.CenterVertically) {
+                    Label("HTTP 响应", Modifier.weight(1f).padding(6.dp))
+                    IconButton("x", "关闭响应") { response.dispose(); editor.responseEditor = null; editor.focus++ }
+                }
+                UnifiedTextBox(response, Modifier.weight(1f).fillMaxWidth(), null)
+            }
+        }
+    } else if (prefs.outline && prefs.outlinePlace == "编辑区右侧") {
+        Row(Modifier.weight(1f).fillMaxWidth()) {
+            UnifiedTextBox(editor, Modifier.weight(1f).fillMaxHeight(), trace)
+            Outline(editor, Modifier.width(235.dp).fillMaxHeight())
+        }
+    } else {
+        UnifiedTextBox(editor, Modifier.weight(1f).fillMaxWidth(), trace)
+        if (prefs.outline && prefs.outlinePlace == "编辑区下方")
+            Outline(editor, Modifier.fillMaxWidth().heightIn(max = 160.dp))
+    }
     editor.help?.let { message ->
         Row(Modifier.fillMaxWidth().padding(5.dp, 3.dp).controlSurface(Paper).padding(start = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -211,6 +271,26 @@ private fun ColumnScope.EditorContent(editor: Editor, trace: StartupTrace?) {
         androidx.compose.foundation.text.selection.SelectionContainer {
             BasicText(message, Modifier.fillMaxWidth().heightIn(max = 128.dp).verticalScroll(rememberScrollState()).padding(12.dp),
                 style = TextStyle(color = InkColor, fontSize = 14.sp))
+        }
+    }
+}
+
+@Composable
+private fun AutoSave(editor: Editor, mode: String) {
+    fun save() {
+        if (editor.path != null && editor.dirty && !editor.external && !editor.busy && !editor.doc.readOnly &&
+            !editor.workspace.blocked && editor in editor.workspace.tabs && !editor.doc.loadingEdit &&
+            !editor.doc.hasPendingCommands) editor.save()
+    }
+    when (mode) {
+        "停止输入后" -> LaunchedEffect(editor, editor.doc.file, editor.dirty) {
+            kotlinx.coroutines.delay(1200)
+            save()
+        }
+        "切换焦点" -> {
+            val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+            LaunchedEffect(focused, editor) { if (!focused) save() }
+            DisposableEffect(editor) { onDispose { if (editor.workspace.active !== editor) save() } }
         }
     }
 }

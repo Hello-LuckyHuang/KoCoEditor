@@ -1,18 +1,20 @@
 package com.helloluckyhuang.mytextediter.language.lsp
 
 import com.helloluckyhuang.mytextediter.app.NAME
-import org.eclipse.lsp4j.*
-import org.eclipse.lsp4j.launch.LSPLauncher
-import org.eclipse.lsp4j.services.LanguageClient
-import org.eclipse.lsp4j.services.LanguageServer
+import com.helloluckyhuang.mytextediter.settings.Appearance
 import java.net.URI
 import java.nio.file.Path
 import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicBoolean
+import org.eclipse.lsp4j.*
+import org.eclipse.lsp4j.launch.LSPLauncher
+import org.eclipse.lsp4j.services.LanguageClient
+import org.eclipse.lsp4j.services.LanguageServer
 
 internal enum class Feature { COMPLETE, HOVER, DEFINITION }
 
 internal interface LspEvents {
+    fun hints(version: Int, hints: List<InlayHint>) {}
     fun connected()
     fun error(reason: String, fatal: Boolean)
     fun diagnostics(version: Int, items: List<Diagnostic>)
@@ -62,6 +64,7 @@ internal class LspSession(
     private val closing = AtomicBoolean()
     private var server: LanguageServer? = null
     private var sync = TextDocumentSyncKind.Full
+    private var supportsHints = false
     private var supportsHighlights = false
     private var notifySave = false
     private var saveWithText = false
@@ -78,9 +81,12 @@ internal class LspSession(
         Runtime.getRuntime().addShutdownHook(hook)
         worker.execute {
             try {
-                val command = resolve(language) ?: error("未找到 $language 语言服务器，请在“代码”菜单配置")
+                val (name, advanced) = LanguageServers.options(path, language)
+                val command = resolve(name) ?: error("未找到 $language 语言服务器，请在“代码”菜单配置")
                 if (closing.get()) return@execute
-                val child = ProcessBuilder(command)
+                val child = ProcessBuilder(command).apply {
+                    advanced.getAsJsonObject("env")?.entrySet()?.forEach { (key, value) -> environment()[key] = value.asString }
+                }
                     .redirectError(ProcessBuilder.Redirect.DISCARD)
                     .start()
                 process = child
@@ -91,6 +97,7 @@ internal class LspSession(
                 val remote = launcher.remoteProxy
                 val root = path.parent
                 val params = InitializeParams().apply {
+                    initializationOptions = advanced.get("initializationOptions")
                     processId = ProcessHandle.current().pid().toInt()
                     clientInfo = ClientInfo(NAME)
                     @Suppress("DEPRECATION")
@@ -101,6 +108,7 @@ internal class LspSession(
                             completion = CompletionCapabilities().apply {
                                 completionItem = CompletionItemCapabilities().apply { snippetSupport = false }
                             }
+                            inlayHint = InlayHintCapabilities()
                             hover = HoverCapabilities().apply { contentFormat = listOf("plaintext", "markdown") }
                             definition = DefinitionCapabilities()
                             documentHighlight = DocumentHighlightCapabilities()
@@ -111,6 +119,7 @@ internal class LspSession(
                 }
                 val caps = remote.initialize(params).get(90, TimeUnit.SECONDS).capabilities
                 if (closing.get()) return@execute
+                supportsHints = caps.inlayHintProvider?.let { it.left == true || it.right != null } == true
                 supportsHighlights = caps.documentHighlightProvider?.let { it.left == true || it.right != null } == true
                 val options = caps.textDocumentSync
                 sync = options?.left ?: options?.right?.change ?: TextDocumentSyncKind.Full
@@ -118,11 +127,13 @@ internal class LspSession(
                 notifySave = save?.left == true || save?.right != null
                 saveWithText = save?.right?.includeText == true
                 remote.initialized(InitializedParams())
+                advanced.get("settings")?.let { remote.workspaceService.didChangeConfiguration(DidChangeConfigurationParams(it)) }
                 previous = text
                 version = revision
                 server = remote
                 remote.textDocumentService.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, language, revision, text)))
                 events.connected()
+                hints(remote, revision)
             } catch (e: Exception) {
                 fail(e.cause?.message ?: e.message ?: "语言服务启动超时")
             }
@@ -139,9 +150,18 @@ internal class LspSession(
                 DidChangeTextDocumentParams(VersionedTextDocumentIdentifier(uri, revision), listOf(change))
             )
         }
+        hints(remote, revision)
         if (saved && notifySave) remote.textDocumentService.didSave(
             DidSaveTextDocumentParams(id, if (saveWithText) text else null)
         )
+    }
+
+    private fun hints(remote: LanguageServer, revision: Int) {
+        if (!supportsHints || !Appearance.current.hints) return
+        val range = Range(Position(0, 0), previous.positionAt(previous.length))
+        remote.textDocumentService.inlayHint(InlayHintParams(id, range)).thenAccept {
+            if (version == revision && !closing.get()) events.hints(revision, it.orEmpty().take(5000))
+        }
     }
 
     // Automatic highlighting never interferes with explicit completion/hover requests.

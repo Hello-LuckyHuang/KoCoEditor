@@ -16,15 +16,16 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.*
 import com.helloluckyhuang.mytextediter.app.*
+import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.ui.components.*
 import com.helloluckyhuang.mytextediter.workspace.*
-import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlinx.coroutines.launch
 
-internal val Chrome = Color(0xFFEEF0F3)
+internal val Chrome get() = tone(Color(0xFFEEF0F3), 0xFF191B1F)
 internal val Island = PanelShape
-internal val Selected = Color(0xFFDCEAEF)
-internal val Muted = Color(0xFF617080)
+internal val Selected get() = tone(Color(0xFFDCEAEF), 0xFF344D62)
+internal val Muted get() = tone(Color(0xFF617080), 0xFFA1AEBC)
 
 @Composable
 internal fun EmptyWorkspace(ws: Workspace, trace: StartupTrace?) {
@@ -53,7 +54,7 @@ private fun StartAction(icon: String, title: String, shortcut: String, run: () -
         .clickable(interaction, indication = null, onClick = run).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(icon, Accent)
-        Label(title, Modifier.weight(1f), Accent)
+        Label(uiText(title), Modifier.weight(1f), Accent)
         Label(shortcut, color = Muted)
     }
 }
@@ -71,11 +72,16 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
         if (i >= 0 && info.visibleItemsInfo.none { it.index == i && it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset })
             list.scrollToItem(i)
     }
-    Row(Modifier.fillMaxWidth().height(36.dp).background(Color(0xFFF7F8FA)).drawWithContent {
+    Row(Modifier.fillMaxWidth().height(36.dp).background(tone(Color(0xFFF7F8FA), 0xFF25282D)).drawWithContent {
         drawContent()
         trace?.painted(true)
     }, verticalAlignment = Alignment.CenterVertically) {
-        LazyRow(Modifier.weight(1f).fillMaxHeight().pointerInput(list) {
+        val prefs = Appearance.current
+        LazyRow(Modifier.weight(1f).fillMaxHeight().pointerInput(prefs.doubleNew) {
+            if (prefs.doubleNew) detectTapGestures(onDoubleTap = { at ->
+                if (list.layoutInfo.visibleItemsInfo.none { at.x >= it.offset && at.x < it.offset + it.size }) ws.newTab()
+            })
+        }.pointerInput(list) {
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent()
@@ -94,7 +100,7 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                 val interaction = remember { MutableInteractionSource() }
                 val hover by interaction.collectIsHoveredAsState()
                 val path = tab.path
-                val name = path?.fileName?.toString() ?: "未命名"
+                val name = path?.fileName?.toString() ?: tab.virtualName ?: "未命名"
                 val suffix = if (tabs.count { it.path?.fileName == path?.fileName } > 1) {
                     val parent = path?.parent
                     if (parent == null) "  ${tabs.indexOf(tab) + 1}" else {
@@ -105,11 +111,11 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                         "  " + (depth?.let { parent.subpath(parent.nameCount - it, parent.nameCount) } ?: parent)
                     }
                 } else ""
-                Box(Modifier.animateItem(fadeInSpec = tween(135), placementSpec = tween(165), fadeOutSpec = tween(115))) {
-                    Row(Modifier
-                        .fillMaxHeight().widthIn(min = 106.dp, max = 234.dp)
+                Box(Modifier.animateItem(fadeInSpec = tween(Appearance.duration(135)), placementSpec = tween(Appearance.duration(165)), fadeOutSpec = tween(Appearance.duration(115)))) {
+                    Box(Modifier
+                        .fillMaxHeight().widthIn(min = 106.dp, max = if (prefs.fullNames) 2400.dp else 234.dp)
                         .padding(horizontal = 2.dp, vertical = 3.dp)
-                        .choiceSurface(interaction, selected, Color.White)
+                        .choiceSurface(interaction, selected, Surface)
                         .drawWithContent {
                             drawContent()
                             if (selected) {
@@ -140,18 +146,23 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                                 }
                             }
                         }.combinedClickable(interactionSource = interaction, indication = null,
-                            onClick = { ws.activate(tab) }, onDoubleClick = { ws.activate(tab); tab.pinned = true })
+                            onClick = { ws.activate(tab) }, onDoubleClick = {
+                                if (prefs.doubleClose) tab.close()
+                                else { ws.activate(tab); tab.preview = false; tab.pinned = true }
+                            })
                         .padding(start = 10.dp, end = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Row(Modifier.weight(1f, fill = false).padding(end = 6.dp),
+                        contentAlignment = Alignment.CenterStart) {
+                        Row(Modifier.padding(end = 26.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FileIcon(path)
                             if (tab.pinned) Icon("pin", Accent, Modifier.size(13.dp))
-                            Label(name + suffix, color = if (selected) InkColor else Muted, bold = selected)
+                            Label((if (tab.preview) "◦ " else "") + name + suffix, color = if (selected) InkColor else Muted, bold = selected)
                         }
-                        if (tab.dirty && !hover) {
-                            Icon("circle", Accent, Modifier.size(20.dp).clip(CompactShape).clickable { tab.close() }.padding(5.dp))
-                        } else IconButton("x", "关闭标签", compact = true, onClick = tab::close)
+                        Box(Modifier.align(Alignment.CenterEnd).size(20.dp)) {
+                            if (tab.dirty && !hover) {
+                                Icon("circle", Accent, Modifier.size(20.dp).clip(CompactShape).clickable { tab.close() }.padding(5.dp))
+                            } else IconButton("x", "关闭标签", compact = true, onClick = tab::close)
+                        }
                     }
                     if (menu === tab && tab in tabs) {
                         val i = tabs.indexOf(tab)

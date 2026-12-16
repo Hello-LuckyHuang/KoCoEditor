@@ -1,21 +1,22 @@
 package com.helloluckyhuang.mytextediter.workspace
 
 import com.helloluckyhuang.mytextediter.app.*
+import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.text.*
-import kotlinx.coroutines.*
 import java.nio.ByteBuffer
 import java.nio.file.*
 import java.nio.file.StandardWatchEventKinds.*
 import java.util.Properties
+import kotlinx.coroutines.*
 
 internal val sessionFile by lazy {
     Path.of(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), NAME, "workspace.properties")
 }
 
 internal suspend fun Workspace.storeSession() {
-    val dir = root ?: return
+    val dir = root
     val data = Properties()
-    data["root"] = dir.toString()
+    data["root"] = dir?.toString().orEmpty()
     data["width"] = width.toString()
     data["active"] = active?.path?.toString().orEmpty()
     val files = tabs.filter { it.path != null }
@@ -37,21 +38,22 @@ internal suspend fun Workspace.storeSession() {
     }
 }
 
-internal fun Workspace.restoreSession() {
+internal fun Workspace.restoreSession(automatic: Boolean = false) {
     if (blocked) return
     changing = true
     scope.launch {
         try {
+            if (automatic && !Appearance.current.restore) return@launch
             val data = Properties()
             val folder = withContext(Dispatchers.IO) {
                 require(Files.exists(sessionFile)) { "没有已保存的工作区" }
                 Files.newInputStream(sessionFile).use { data.load(it) }
-                Path.of(data.getProperty("root")).toRealPath().also { require(Files.isDirectory(it)) }
+                data.getProperty("root")?.takeIf { it.isNotBlank() }?.let { Path.of(it).toRealPath().also { dir -> require(Files.isDirectory(dir)) } }
             }
             useFolder(folder)
             width = data.getProperty("width").toFloat().coerceIn(205f,480f)
             data.stringPropertyNames().filter { it.startsWith("dir") }.map { Path.of(data.getProperty(it)).normalize() }
-                .filter { it != folder && it.startsWith(folder) }.sortedBy { it.nameCount }.forEach { tree.toggle(it) }
+                .filter { folder != null && it != folder && it.startsWith(folder) }.sortedBy { it.nameCount }.forEach { tree.toggle(it) }
             val blank = active?.takeIf { it.path == null && !it.dirty && it.doc.file.size == 0L }
             repeat(data.getProperty("count").toInt()) { i ->
                 val path = Path.of(data.getProperty("file$i"))
@@ -77,8 +79,15 @@ internal fun Workspace.restoreSession() {
             if (blank != null && tabs.size > 1) { tabs.remove(blank); blank.dispose() }
             (tabs.firstOrNull { it.path?.toString() == data.getProperty("active") } ?: tabs.firstOrNull())?.let(::activate)
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { message(e.message ?: "无法恢复工作区") }
-        finally { changing = false }
+        catch (e: Exception) { if (!automatic) message(e.message ?: "无法恢复工作区") }
+        finally {
+            if (automatic && isActive) {
+                try { restoreDrafts() } catch (e: Exception) { message("读取草稿失败：" + e.message.orEmpty()) }
+            }
+            changing = false
+            if (active == null && tabs.isNotEmpty()) activate(tabs.first())
+            if (automatic && tabs.isEmpty() && root == null && Appearance.current.startPage == "新建文件") newTab()
+        }
     }
 }
 

@@ -5,17 +5,17 @@ import com.helloluckyhuang.mytextediter.language.CLOSE
 import com.helloluckyhuang.mytextediter.language.escapedAt
 import com.helloluckyhuang.mytextediter.language.partner
 import com.helloluckyhuang.mytextediter.language.quoteEnd
+import com.helloluckyhuang.mytextediter.search.scan
 import com.helloluckyhuang.mytextediter.search.SearchAction
 import com.helloluckyhuang.mytextediter.search.SearchOptions
-import com.helloluckyhuang.mytextediter.search.scan
 import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.text.Page
-import com.helloluckyhuang.mytextediter.text.Row
-import com.helloluckyhuang.mytextediter.text.TextFile
 import com.helloluckyhuang.mytextediter.text.adjacentBoundary
 import com.helloluckyhuang.mytextediter.text.atColumn
 import com.helloluckyhuang.mytextediter.text.column
 import com.helloluckyhuang.mytextediter.text.editorPage
+import com.helloluckyhuang.mytextediter.text.Page
+import com.helloluckyhuang.mytextediter.text.Row
+import com.helloluckyhuang.mytextediter.text.TextFile
 import com.helloluckyhuang.mytextediter.text.wordPart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -94,8 +94,8 @@ internal fun DocumentState.editMany(value: String, backwards: Boolean? = null, w
                                     typing: Boolean = false, paste: Boolean = false, newline: Boolean = false) {
     val old = selections
     val source = sourcePage
-    val pair = typing && Appearance.current.pairs
-    val pairedDelete = backwards == true && !word && Appearance.current.pairs
+    val pair = typing && value.singleOrNull()?.let { pairEnabled(it) } == true
+    val pairedDelete = backwards == true && !word
     readForEdit({ snapshot ->
         val rows = Rows(snapshot, source)
         val codec = snapshot.charset
@@ -104,7 +104,7 @@ internal fun DocumentState.editMany(value: String, backwards: Boolean? = null, w
         val common = if (paste && !split) value.replace("\r\n", "\n").replace('\r', '\n').replace("\n", eol) else value
         fun String.bytes() = toByteArray(codec).size
         val c = if (pair) value.singleOrNull() else null
-        val close = c?.let { it.quoteEnd() ?: it.partner() }
+        val close = c?.let { it.quoteEnd() ?: it.pairedEnd() }
         var total = 0L
         val changes = old.sortedBy { it.start }.mapIndexed { i, span ->
             currentCoroutineContext().ensureActive()
@@ -117,7 +117,7 @@ internal fun DocumentState.editMany(value: String, backwards: Boolean? = null, w
                     val prev = row.text.getOrNull(col - 1)
                     val next = row.text.getOrNull(col)
                     val both = pairedDelete && prev != null && next != null &&
-                        (prev.partner() == next || prev.quoteEnd() == next && !row.text.escapedAt(col - 1))
+                        pairEnabled(prev) && (prev.pairedEnd() == next || prev.quoteEnd() == next && !row.text.escapedAt(col - 1))
                     val other = rows.adjacent(at, backwards, word)
                     Change(Span(other, if (both) rows.adjacent(at, false, false) else at), "")
                 }
@@ -140,7 +140,7 @@ internal fun DocumentState.editMany(value: String, backwards: Boolean? = null, w
                     val col = row.column(at, codec)
                     when {
                         c.quoteEnd() != null && row.text.escapedAt(col) -> Change(span, value)
-                        (c in CLOSE || c == close) && row.text.getOrNull(col) == c ->
+                        (c in CLOSE || c in chineseClose || c == close) && row.text.getOrNull(col) == c ->
                             Change(span, "", -value.bytes())
                         c == '\'' && row.text.getOrNull(col - 1)?.isLetterOrDigit() == true -> Change(span, value)
                         close != null -> Change(span, value + close, close.toString().bytes())
