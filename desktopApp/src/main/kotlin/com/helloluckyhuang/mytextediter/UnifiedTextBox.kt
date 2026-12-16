@@ -100,8 +100,12 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
     var menu by remember { mutableStateOf<IntOffset?>(null) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var auto by remember { mutableIntStateOf(0) }
+    // Avoid shifting the whole editor back and forth at byte-count boundaries.
+    var reservedDigits by remember(doc) { mutableIntStateOf(doc.file.size.toString().length + 1) }
+    val digits = doc.file.size.toString().length
+    SideEffect { if (digits > reservedDigits) reservedDigits = digits }
     val gutter = with(density) {
-        maxOf(64.dp.roundToPx(), (doc.file.size.toString().length + 1) * 7.2.dp.roundToPx() + 38.dp.roundToPx())
+        maxOf(64.dp.roundToPx(), reservedDigits * 7.2.dp.roundToPx() + 38.dp.roundToPx())
     }
     fun measure(view: IntSize) {
         if (view.width > 0 && (!doc.uses(lines) || doc.width != view.width ||

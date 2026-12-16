@@ -86,18 +86,30 @@ private fun semanticMatches(source: Page, marks: List<Mark>, codec: Charset): Oc
     return result
 }
 
+// Compute the local layer with the incoming page so a character edit never
+// paints an empty frame while the language service is still catching up.
+internal class EditedWord(val at: Long, val text: String, val matches: Occurrences)
+
+internal suspend fun prepareEditedWord(source: Page, at: Long, codec: Charset): EditedWord? {
+    val word = wordAt(source.rows[source.index(at)], at, codec) ?: return null
+    return EditedWord(at, word, localMatches(source, word, true))
+}
+
 @Composable
 internal fun rememberOccurrences(doc: DocumentState, code: CodeSupport?, settings: EditorSettings): State<Occurrences?> {
     val file = doc.file
     val from = doc.start
     val to = doc.end
     val word = from == to
-    val result = remember(doc, file, from, to, settings, code) { mutableStateOf<Occurrences?>(null) }
+    val prepared = doc.editedWord?.takeIf {
+        word && settings.occurrences && it.at == from && it.matches.source === doc.sourcePage
+    }
+    val result = remember(doc, file, from, to, settings, code) { mutableStateOf(prepared?.matches) }
     val enabled = if (word) settings.occurrences else settings.selection
     if (!enabled || to - from > 8192L) return result
 
-    var needle by remember(result) { mutableStateOf<String?>(null) }
-    LaunchedEffect(result) {
+    var needle by remember(result) { mutableStateOf(prepared?.text) }
+    if (prepared == null) LaunchedEffect(result) {
         delay(if (word) 70L else 35L)
         snapshotFlow { doc.loadingEdit }.first { !it }
         val source = doc.sourcePage
@@ -123,8 +135,11 @@ internal fun rememberOccurrences(doc: DocumentState, code: CodeSupport?, setting
     val ranges = marks
     LaunchedEffect(result, PageKey(source), text, ranges) {
         result.value = withContext(Dispatchers.Default) {
-            if (ranges.isEmpty()) localMatches(source, text, word)
-            else semanticMatches(source, ranges, file.charset)
+            when {
+                ranges.isNotEmpty() -> semanticMatches(source, ranges, file.charset)
+                prepared != null -> prepared.matches
+                else -> localMatches(source, text, word)
+            }
         }
     }
     return result

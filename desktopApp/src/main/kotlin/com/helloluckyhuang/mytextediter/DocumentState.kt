@@ -5,6 +5,15 @@ import androidx.compose.ui.input.key.Key
 import kotlinx.coroutines.*
 import kotlin.math.*
 
+internal data class TextEdit(val from: Long, val to: Long, val delta: Long) {
+    fun map(at: Long): Long? = when {
+        at < from -> at
+        at >= to -> at + delta
+        else -> null
+    }
+    fun inverse() = TextEdit(from, to + delta, -delta)
+}
+
 internal interface LineMetrics {
     fun xAt(row: Row, column: Int): Int
     fun columnAt(row: Row, x: Int): Int
@@ -103,8 +112,14 @@ internal class DocumentState(
     }
     private var foldState by mutableStateOf(FoldState(emptyList()))
     val folds get() = foldState.visible
-    // Keep only the painted headers during an edit. Old pair offsets and
-    // folding ranges must never be used against the new file revision.
+    // Transient annotations are for painting only. Editing commands wait for
+    // verified structure instead of acting on approximate fold boundaries.
+    private class Annotations(val guides: BracketGuides?, val arrows: Set<Long>, val headers: List<StickyRow>)
+    var editedWord by mutableStateOf<EditedWord?>(null)
+        private set
+    var lastEdit: TextEdit? = null
+        private set
+    private var pendingPaint by mutableStateOf<Annotations?>(null)
     private var editingHeaders by mutableStateOf(emptyList<StickyRow>())
     private var analysis: Job? = null
     private var analyzed: TextFile? = null
@@ -136,18 +151,25 @@ internal class DocumentState(
             catch (_: java.io.IOException) { analyzed = null }
             catch (_: IllegalStateException) { analyzed = null }
             finally {
-                if (isActive && snapshot === file) editingHeaders = emptyList()
+                if (isActive && snapshot === file) {
+                    editingHeaders = emptyList()
+                    pendingPaint = null
+                }
             }
         }
     }
 
-    val bracketGuides get() = structure?.guides
-    val unitBytes get() = if (file.bom == 2) 2L else 1L
-    fun match(): Pair<Long, Long>? {
-        val map = structure?.guides?.tokens ?: return null
+    val bracketGuides get() = structure?.guides ?: pendingPaint?.guides
+    fun pendingArrow(header: Long) = pendingPaint?.arrows?.contains(header) == true
+
+    fun paintedMatch(): Pair<Long, Long>? = matchIn(bracketGuides)
+    private fun matchIn(guides: BracketGuides?): Pair<Long, Long>? {
+        val map = guides?.tokens ?: return null
         val pos = if (caret in map) caret else caret - unitBytes
         return map[pos]?.let { pos to it.mate }
     }
+    val unitBytes get() = if (file.bom == 2) 2L else 1L
+    fun match() = matchIn(structure?.guides)
 
     fun jumpPair() = enqueue {
         match()?.let { move(it.second, false) } ?: report("当前位置没有配对括号")
@@ -162,7 +184,16 @@ internal class DocumentState(
     fun finishFold() { foldMotion = null }
 
     fun blockAt(at: Long) = folds.firstOrNull { it.header == at } ?: structure?.blocks?.get(at)
-    fun toggleFold(clickedHeader: Long? = null) = enqueue {
+    fun toggleFold(clickedHeader: Long? = null): Unit = enqueue {
+        val job = analysis
+        if (clickedHeader != null && pendingArrow(clickedHeader) && job?.isActive == true) {
+            val snapshot = file
+            scope.launch {
+                job.join()
+                if (file === snapshot && analysis === job && !loadingEdit) toggleFold(clickedHeader)
+            }
+            return@enqueue
+        }
         val block = if (clickedHeader != null) {
             // A queued click can outlive its row when an ancestor closes.
             if (!loaded(clickedHeader) || sourcePage.rows[sourcePage.index(clickedHeader)].offset != clickedHeader) return@enqueue
@@ -301,6 +332,7 @@ internal class DocumentState(
 
     private fun showPage(source: Page, next: Page) {
         reflow?.cancel()
+        if (editedWord?.matches?.source !== source) editedWord = null
         sourcePage = source
         numbering?.cancel()
         page = next
@@ -440,19 +472,56 @@ internal class DocumentState(
 
     private fun readCaret(
         at: Long, collapsed: FoldState = foldState, motion: FoldMotion? = null,
-        keepViewport: Boolean = false, resume: (() -> Unit)? = null
+        keepViewport: Boolean = false, revision: Revision? = null, edit: TextEdit? = null,
+        onCommit: (() -> Unit)? = null, resume: (() -> Unit)? = null
     ) {
+        val headers = if (edit != null && edit.from >= offset) sticky().takeWhile { it.header < edit.from } else emptyList()
         halt()
         val oldOffset = offset
         val fraction = position - top
-        val snapshot = file
+        val snapshot = revision?.file ?: file
+        val oldSource = sourcePage
         loadingEdit = true
         editingJob = scope.launch {
             try {
-                val source = withContext(Dispatchers.IO) { snapshot.visiblePage(at, collapsed.visible) }
+                val loaded = withContext(Dispatchers.IO) { snapshot.visiblePage(at, collapsed.visible) }
+                val first = loaded.rows.first().offset
+                val source = if (loaded.firstLine == null && first == oldSource.rows.first().offset &&
+                    (edit == null || first <= edit.from) && firstLine != null) loaded.copy(firstLine = firstLine) else loaded
+                val paint = if (edit != null && featuresReady) {
+                    val oldGuides = bracketGuides
+                    val arrows = structure?.blocks?.subMap(oldSource.rows.first().offset, oldSource.rows.last().end)?.keys
+                        ?: pendingPaint?.arrows.orEmpty()
+                    withContext(Dispatchers.Default) {
+                        val shifted = arrows.mapNotNullTo(HashSet<Long>()) { header ->
+                            val pos = edit.map(header) ?: header.takeIf { it == edit.from }
+                            if (pos == null || pos < source.rows.first().offset || pos >= source.rows.last().end) null
+                            else source.rows[source.index(pos)].offset
+                        }
+                        Annotations(oldGuides?.shifted(oldSource, edit), shifted, headers)
+                    }
+                } else null
+                val word = if (revision != null && revision.caret == revision.mark && featuresReady &&
+                    Appearance.current.occurrences) withContext(Dispatchers.Default) {
+                    prepareEditedWord(source, at, snapshot.charset)
+                } else null
                 val fresh = project(source, snapshot)
                 if (stopped) return@launch
                 val i = fresh.index(oldOffset)
+                // Publish the file, caret, annotations and rows together, with
+                // no suspension between writes. The old frame stays coherent.
+                if (revision != null) {
+                    onCommit?.invoke()
+                    editedWord = word
+                    lastEdit = edit
+                    file = snapshot
+                    upstream = false
+                    caret = revision.caret
+                    mark = revision.mark
+                    desiredX = null
+                    pendingPaint = paint
+                    editingHeaders = paint?.headers.orEmpty()
+                }
                 foldState = collapsed
                 showPage(source, fresh)
                 position = if (oldOffset in fresh.rows.first().offset..fresh.rows.last().end) i + fraction
@@ -467,6 +536,7 @@ internal class DocumentState(
                     motion.before.page.index(motion.block.header) - motion.before.top <= visibleRows) {
                     foldMotion = motion
                 }
+                if (revision != null) changed(file !== original)
                 if (resume != null) commands.addFirst(resume)
                 drain()
             } catch (e: CancellationException) {
@@ -587,36 +657,21 @@ internal class DocumentState(
 
     private data class Revision(val file: TextFile, val caret: Long, val mark: Long, val collapsed: FoldState)
     private fun state() = Revision(file, caret, mark, foldState)
-    private val undoStack = ArrayDeque<Revision>()
-    private val redoStack = ArrayDeque<Revision>()
+    private class History(val revision: Revision, val edit: TextEdit)
+    private val undoStack = ArrayDeque<History>()
+    private val redoStack = ArrayDeque<History>()
 
-    private fun applyState(revision: Revision, headers: List<StickyRow> = emptyList()) {
-        editingHeaders = headers
-        numbering?.cancel()
-        reflow?.cancel()
-        foldState = revision.collapsed
-        file = revision.file
-        upstream = false
-        caret = revision.caret
-        mark = revision.mark
-        desiredX = null
-        changed(file !== original)
-        readCaret(caret)
+    private fun restore(from: ArrayDeque<History>, to: ArrayDeque<History>) {
+        val entry = from.lastOrNull() ?: return
+        val revision = entry.revision
+        readCaret(revision.caret, revision.collapsed, revision = revision, edit = entry.edit, onCommit = {
+            from.removeLast()
+            to.addLast(History(state(), entry.edit.inverse()))
+        })
     }
 
-    fun undo() = enqueue {
-        if (undoStack.isNotEmpty()) {
-            redoStack.addLast(state())
-            applyState(undoStack.removeLast())
-        }
-    }
-
-    fun redo() = enqueue {
-        if (redoStack.isNotEmpty()) {
-            undoStack.addLast(state())
-            applyState(redoStack.removeLast())
-        }
-    }
+    fun undo() = enqueue { restore(undoStack, redoStack) }
+    fun redo() = enqueue { restore(redoStack, undoStack) }
 
     internal fun replace(from: Long, to: Long, value: String, cursor: Long? = null, anchor: Long? = null) {
         if (from == to && value.isEmpty()) return
@@ -649,11 +704,13 @@ internal class DocumentState(
                 else -> null
             }
         }
-        if (undoStack.size >= 1000) undoStack.removeFirst()
-        undoStack.addLast(state())
-        redoStack.clear()
-        val headers = if (from >= offset) sticky().takeWhile { it.header < from } else emptyList()
-        applyState(Revision(updated, cursor, anchor, FoldState(keep)), headers)
+        val revision = Revision(updated, cursor, anchor, FoldState(keep))
+        val edit = TextEdit(from, to, delta)
+        readCaret(cursor, revision.collapsed, revision = revision, edit = edit, onCommit = {
+            if (undoStack.size >= 1000) undoStack.removeFirst()
+            undoStack.addLast(History(state(), edit.inverse()))
+            redoStack.clear()
+        })
     }
 
     fun insert(value: String) = enqueue { insertNow(value) }

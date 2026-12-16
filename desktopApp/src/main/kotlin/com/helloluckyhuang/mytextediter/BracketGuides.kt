@@ -30,6 +30,33 @@ internal class BracketGuides {
         }
     }
 
+    // Carry only pairs touching the previous page across a pending edit.
+    // Rebase both endpoints, dropping a pair if either delimiter was replaced.
+    fun shifted(page: Page, edit: TextEdit): BracketGuides {
+        val next = BracketGuides()
+        val start = page.rows.first().offset
+        val end = page.rows.last().end
+        for ((at, token) in tokens.subMap(start, end)) {
+            if (at > token.mate && token.mate >= start) continue
+            val a = edit.map(at) ?: continue
+            val b = edit.map(token.mate) ?: continue
+            next.pair(a, b, token.depth)
+        }
+        fun copy(guide: Guide) {
+            val a = edit.map(guide.open) ?: return
+            val b = edit.map(guide.close) ?: return
+            next.add(a, b, guide.column)
+        }
+        var parent = enclosing(start)
+        while (parent != null) {
+            copy(parent)
+            parent = parent.parent
+        }
+        for (guide in openings.subMap(start, end).values) copy(guide)
+        next.link()
+        return next
+    }
+
     fun enclosing(at: Long): Guide? {
         var guide = openings.floorEntry(at)?.value
         while (guide != null && guide.close < at) guide = guide.parent

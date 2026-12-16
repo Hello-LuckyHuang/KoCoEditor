@@ -233,7 +233,7 @@ internal class Editor(
                 doc.enqueue {
                     if (file !== doc.file) return@enqueue
                     if (count > 0 && value != term) doc.replace(file.bom.toLong(), file.size, text, file.bom.toLong())
-                    result = "匹配 $count 处"
+                    doc.enqueue { result = "匹配 $count 处" }
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { result = e.message ?: "替换失败" }

@@ -313,7 +313,7 @@ internal class SkiaLines(
         bodyIndent = if (motion != null) guidesFor(opened?.source ?: doc.sourcePage, bodyIndent) else null
         val activeIndent = indent?.active(doc.caret)
         val activeBodyIndent = bodyIndent?.active(doc.caret)
-        val match = if (ready) doc.match() else null
+        val match = if (ready) doc.paintedMatch() else null
         val activePair = brackets?.enclosing(match?.first ?: doc.caret)
         val pinned = if (ready) doc.sticky() else emptyList()
         val pinnedBottom = pinned.lastOrNull()?.let { (pinned.size - 1) * lineHeight + it.visibleHeight } ?: 0
@@ -347,13 +347,14 @@ internal class SkiaLines(
                 row.offset == motion?.block?.header -> motion.block
                 else -> doc.blockAt(row.offset)
             }
-            if (block != null) {
+            if (block != null || ready && doc.pendingArrow(row.offset)) {
                 val open = when {
+                    block == null -> 1f
                     block === motion?.block -> openness
                     (if (body) bodyFolds else folds)[block.body]?.header == block.header -> 0f
                     else -> 1f
                 }
-                val hit = FoldHit(block.header, false)
+                val hit = FoldHit(row.offset, false)
                 arrow(canvas, left - 2 * pad, y + h / 2, open, hit == hoveredFold)
                 if (!body || motion?.expanding == true) {
                     hits.add(Target(hit, left - 3 * pad, left - pad, max(pinnedBottom.toFloat(), y), clipBottom))

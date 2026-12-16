@@ -98,6 +98,7 @@ internal class CodeSupport(
     var problems by mutableStateOf(emptyList<Mark>())
         private set
     private var items = emptyList<Diagnostic>()
+    private var diagnosticFile: TextFile? = null
     var choices by mutableStateOf(emptyList<Suggestion>())
         private set
     var choice by mutableIntStateOf(0)
@@ -120,6 +121,7 @@ internal class CodeSupport(
     override fun diagnostics(version: Int, items: List<Diagnostic>) = ui {
         val snap = snapshot ?: return@ui
         if (version != revision || failed || snap.file !== editor.doc.file) return@ui
+        diagnosticFile = snap.file
         this.items = items.sortedBy { snap.byteAt(it.range.start) }
         problems = this.items.map {
             val color = when (it.severity) {
@@ -180,9 +182,22 @@ internal class CodeSupport(
             error("文档超过 2 MiB，已停止向语言服务同步全文", true)
             return
         }
-        if (snapshot?.file !== file) {
-            problems = emptyList()
-            items = emptyList()
+        if (diagnosticFile !== file) {
+            // Keep untouched diagnostics until the server publishes a new set.
+            val edit = document.lastEdit.takeIf { debounce }
+            val kept = ArrayList<Diagnostic>()
+            problems = problems.mapIndexedNotNull { i, mark ->
+                val next = when {
+                    edit == null -> return@mapIndexedNotNull null
+                    mark.end <= edit.from -> mark
+                    mark.start >= edit.to -> mark.copy(start = mark.start + edit.delta, end = mark.end + edit.delta)
+                    else -> return@mapIndexedNotNull null
+                }
+                kept.add(items[i])
+                next
+            }
+            items = kept
+            diagnosticFile = file
         }
         pending = scope.launch {
             if (debounce) delay(180)
