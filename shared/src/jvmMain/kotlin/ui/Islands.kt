@@ -105,56 +105,59 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                         "  " + (depth?.let { parent.subpath(parent.nameCount - it, parent.nameCount) } ?: parent)
                     }
                 } else ""
-                Row(Modifier.animateItem(fadeInSpec = tween(135), placementSpec = tween(165), fadeOutSpec = tween(115))
-                    .fillMaxHeight().widthIn(min = 106.dp, max = 234.dp)
-                    .padding(horizontal = 2.dp, vertical = 3.dp)
-                    .choiceSurface(interaction, selected, Color.White)
-                    .drawWithContent {
-                        drawContent()
-                        if (selected) {
-                            val inset = 7.dp.toPx()
-                            drawRoundRect(Accent, Offset(inset, size.height - 2.dp.toPx()),
-                                Size(size.width - 2 * inset, 2.dp.toPx()), CornerRadius(1.dp.toPx()))
-                        }
-                    }.pointerInput(tab) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                if (event.type == PointerEventType.Press) when {
-                                    event.buttons.isTertiaryPressed -> tab.close()
-                                    event.buttons.isSecondaryPressed -> menu = tab
+                Box(Modifier.animateItem(fadeInSpec = tween(135), placementSpec = tween(165), fadeOutSpec = tween(115))) {
+                    Row(Modifier
+                        .fillMaxHeight().widthIn(min = 106.dp, max = 234.dp)
+                        .padding(horizontal = 2.dp, vertical = 3.dp)
+                        .choiceSurface(interaction, selected, Color.White)
+                        .drawWithContent {
+                            drawContent()
+                            if (selected) {
+                                val inset = 7.dp.toPx()
+                                drawRoundRect(Accent, Offset(inset, size.height - 2.dp.toPx()),
+                                    Size(size.width - 2 * inset, 2.dp.toPx()), CornerRadius(1.dp.toPx()))
+                            }
+                        }.pointerInput(tab) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.type == PointerEventType.Press) when {
+                                        event.buttons.isTertiaryPressed -> tab.close()
+                                        event.buttons.isSecondaryPressed -> menu = tab
+                                    }
                                 }
                             }
-                        }
-                    }.pointerInput(tab) {
-                        var delta = 0f
-                        detectHorizontalDragGestures(onDragStart = { delta = 0f }) { change, dx ->
-                            change.consume()
-                            delta += dx
-                            if (abs(delta) > size.width * .6f) {
-                                val i = tabs.indexOf(tab)
-                                val to = i + if (delta > 0) 1 else -1
-                                if (i >= 0 && to in tabs.indices) tabs.add(to, tabs.removeAt(i))
-                                delta = 0f
+                        }.pointerInput(tab) {
+                            var delta = 0f
+                            detectHorizontalDragGestures(onDragStart = { delta = 0f }) { change, dx ->
+                                change.consume()
+                                delta += dx
+                                if (abs(delta) > size.width * .6f) {
+                                    val i = tabs.indexOf(tab)
+                                    val to = i + if (delta > 0) 1 else -1
+                                    if (i >= 0 && to in tabs.indices) tabs.add(to, tabs.removeAt(i))
+                                    delta = 0f
+                                }
                             }
+                        }.combinedClickable(interactionSource = interaction, indication = null,
+                            onClick = { ws.activate(tab) }, onDoubleClick = { ws.activate(tab); tab.pinned = true })
+                        .padding(start = 10.dp, end = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(Modifier.weight(1f, fill = false).padding(end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FileIcon(path)
+                            if (tab.pinned) Icon("pin", Accent, Modifier.size(13.dp))
+                            Label(name + suffix, color = if (selected) InkColor else Muted, bold = selected)
                         }
-                    }.combinedClickable(interactionSource = interaction, indication = null,
-                        onClick = { ws.activate(tab) }, onDoubleClick = { ws.activate(tab); tab.pinned = true })
-                    .padding(start = 10.dp, end = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Row(Modifier.weight(1f, fill = false).padding(end = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FileIcon(path)
-                        if (tab.pinned) Icon("pin", Accent, Modifier.size(13.dp))
-                        Label(name + suffix, color = if (selected) InkColor else Muted, bold = selected)
+                        if (tab.dirty && !hover) {
+                            Icon("circle", Accent, Modifier.size(20.dp).clip(CompactShape).clickable { tab.close() }.padding(5.dp))
+                        } else IconButton("x", "关闭标签", compact = true, onClick = tab::close)
                     }
-                    if (tab.dirty && !hover) {
-                        Icon("circle", Accent, Modifier.size(20.dp).clip(CompactShape).clickable { tab.close() }.padding(5.dp))
-                    } else IconButton("x", "关闭标签", compact = true, onClick = tab::close)
                     if (menu === tab && tab in tabs) {
                         val i = tabs.indexOf(tab)
                         fun close(group: List<Editor>) = ws.closeTabs(group.filterNot { it.pinned })
-                        CommandPopup(IntOffset(0, with(LocalDensity.current) { 32.dp.roundToPx() }), listOf(
+                        val offset = with(LocalDensity.current) { IntOffset(2.dp.roundToPx(), 35.dp.roundToPx()) }
+                        CommandPopup(offset, listOf(
                             Command(if (tab.pinned) "取消固定" else "固定标签") { tab.pinned = !tab.pinned },
                             Command("关闭标签", "Ctrl+W", tab::close),
                             Command("关闭其他标签") { close(tabs - tab) },
