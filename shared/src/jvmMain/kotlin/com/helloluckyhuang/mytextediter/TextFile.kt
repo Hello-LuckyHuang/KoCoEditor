@@ -315,6 +315,47 @@ class TextFile private constructor(
         return Page(rows, anchor, number)
     }
 
+    // A very long logical line may span many viewport pages. Find its bounds
+    // in fixed-size chunks without materializing the selected text.
+    fun lineBounds(fragment: Row, checkActive: () -> Unit): Pair<Long, Long> {
+        verify()
+        val block = ByteBuffer.allocate(128 * 1024)
+        if (charset == Charsets.UTF_16LE) block.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun code(i: Int) = if (unit == 1) block.get(i).toInt() else block.getShort(i).toInt()
+        var start = fragment.offset
+        var end = fragment.end
+        channel().use { source ->
+            while (fragment.continued && start > bom) {
+                checkActive()
+                val count = min(block.capacity().toLong(), start - bom).toInt()
+                block.clear().limit(count)
+                root!!.read(source, start - count, block)
+                var i = count
+                while (i >= unit && code(i - unit) != 10 && code(i - unit) != 13) i -= unit
+                start -= count - i
+                if (i > 0) break
+            }
+            var cr = false
+            forward@ while (fragment.delimiter.isEmpty() && end < size) {
+                checkActive()
+                block.clear().limit(min(block.capacity().toLong(), size - end).toInt())
+                root!!.read(source, end, block)
+                var i = 0
+                while (i + unit <= block.limit()) {
+                    val c = code(i)
+                    if (cr && c != 10) break@forward
+                    end += unit
+                    if (c == 10) break@forward
+                    cr = c == 13
+                    i += unit
+                }
+                if (i < block.limit()) break
+            }
+        }
+        verify()
+        return start to end
+    }
+
     fun offsetOfLine(line: Long, checkActive: () -> Unit): Long? {
         require(line > 0)
         verify()

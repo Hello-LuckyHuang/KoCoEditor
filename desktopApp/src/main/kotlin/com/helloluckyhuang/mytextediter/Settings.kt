@@ -175,7 +175,7 @@ internal fun SettingsWindow(editor: Editor) {
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                         Check("自动换行", wrap) { wrap = it }
-                        Check("自动配对括号", pairs) { pairs = it }
+                        Check("自动配对括号和引号", pairs) { pairs = it }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                         Check("作用域吸顶", sticky) { sticky = it }

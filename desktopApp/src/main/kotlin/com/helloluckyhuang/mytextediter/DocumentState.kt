@@ -103,6 +103,9 @@ internal class DocumentState(
     }
     private var foldState by mutableStateOf(FoldState(emptyList()))
     val folds get() = foldState.visible
+    // Keep only the painted headers during an edit. Old pair offsets and
+    // folding ranges must never be used against the new file revision.
+    private var editingHeaders by mutableStateOf(emptyList<StickyRow>())
     private var analysis: Job? = null
     private var analyzed: TextFile? = null
     fun enableFeatures() {
@@ -132,6 +135,9 @@ internal class DocumentState(
             } catch (e: CancellationException) { throw e }
             catch (_: java.io.IOException) { analyzed = null }
             catch (_: IllegalStateException) { analyzed = null }
+            finally {
+                if (isActive && snapshot === file) editingHeaders = emptyList()
+            }
         }
     }
 
@@ -237,6 +243,7 @@ internal class DocumentState(
     fun sticky(): List<StickyRow> {
         if (!Appearance.current.sticky || visibleRows < 4) return emptyList()
         pinnedPath?.let { return it }
+        if (editingHeaders.isNotEmpty()) return editingHeaders
         val tree = structure ?: return emptyList()
         val limit = minOf(3, visibleRows / 4)
         val available = if (loaded(caret) && caretIndex >= top) minOf(limit, caretIndex - top) else limit
@@ -322,6 +329,7 @@ internal class DocumentState(
         finishFold()
         if (jump != null) halt()
         pinnedPath = null
+        editingHeaders = emptyList()
         width = w
         height = h
         gutter = left
@@ -350,20 +358,46 @@ internal class DocumentState(
         val row = page.rows[(top + (y.coerceIn(0, max(0, height - 1)) + pixelOffset) / heightOfRow)
             .coerceIn(page.rows.indices)]
         if (!row.editable) return invalidRow()
+        desiredX = null
+        if (clicks >= 2 || x < gutter - 6 && !extend) {
+            selectLine(sourcePage.rows[sourcePage.index(row.offset)])
+            return
+        }
         val column = metrics.columnAt(row, x - gutter + horizontal)
         val at = row.atColumn(column, file.charset)
-        val original = sourcePage.rows[sourcePage.index(row.offset)]
-        desiredX = null
-        if (clicks >= 3 || x < gutter - 6 && !extend) {
-            mark = original.offset
-            move(original.end, true)
-        } else if (clicks == 2 && original.text.isNotEmpty()) {
-            val words = java.text.BreakIterator.getWordInstance()
-            words.setText(original.text)
-            val i = min(original.column(at, file.charset), original.text.lastIndex)
-            mark = original.atColumn(words.preceding(i + 1), file.charset)
-            move(original.atColumn(words.following(i), file.charset), true)
-        } else move(at, extend, false, column == row.text.length)
+        move(at, extend, false, column == row.text.length)
+    }
+
+    private fun selectLine(row: Row) {
+        fun selectBounds(from: Long, to: Long) {
+            // Keep the active end on the selected row, even at a fold boundary.
+            mark = to
+            caret = from
+            upstream = false
+            lastReported = -1
+            refresh()
+            resetBlink()
+        }
+        if (!row.continued && (row.delimiter.isNotEmpty() || row.end == file.size)) {
+            selectBounds(row.offset, row.end)
+            return
+        }
+        val snapshot = file
+        loadingEdit = true
+        editingJob = scope.launch {
+            try {
+                val (from, to) = withContext(Dispatchers.IO) { snapshot.lineBounds(row) { ensureActive() } }
+                loadingEdit = false
+                if (!stopped && file === snapshot) selectBounds(from, to)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                report(e.message ?: "读取行失败")
+            } finally {
+                loadingEdit = false
+                if (!stopped) drain()
+            }
+        }
     }
 
     private fun invalidRow() = report("当前行包含无效编码或二进制内容，无法在行内编辑")
@@ -556,7 +590,8 @@ internal class DocumentState(
     private val undoStack = ArrayDeque<Revision>()
     private val redoStack = ArrayDeque<Revision>()
 
-    private fun applyState(revision: Revision) {
+    private fun applyState(revision: Revision, headers: List<StickyRow> = emptyList()) {
+        editingHeaders = headers
         numbering?.cancel()
         reflow?.cancel()
         foldState = revision.collapsed
@@ -596,8 +631,13 @@ internal class DocumentState(
     }
 
     internal fun surround(open: Char, close: Char) {
-        val updated = file.replace(end, end, close.toString()).replace(start, start, open.toString())
-        commit(updated, caret + unitBytes, mark + unitBytes, start, end)
+        val updated = try {
+            file.replace(end, end, close.toString()).replace(start, start, open.toString())
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            return report("无法使用当前编码写入这些字符")
+        }
+        val shift = open.toString().toByteArray(file.charset).size
+        commit(updated, caret + shift, mark + shift, start, end)
     }
 
     private fun commit(updated: TextFile, cursor: Long, anchor: Long, from: Long, to: Long) {
@@ -612,7 +652,8 @@ internal class DocumentState(
         if (undoStack.size >= 1000) undoStack.removeFirst()
         undoStack.addLast(state())
         redoStack.clear()
-        applyState(Revision(updated, cursor, anchor, FoldState(keep)))
+        val headers = if (from >= offset) sticky().takeWhile { it.header < from } else emptyList()
+        applyState(Revision(updated, cursor, anchor, FoldState(keep)), headers)
     }
 
     fun insert(value: String) = enqueue { insertNow(value) }
@@ -637,9 +678,16 @@ internal class DocumentState(
                 readCaret(caret, foldState.without(boundary))
                 return@atCaret
             }
-            if (Appearance.current.pairs && backwards && col > 0 && col < row.text.length && row.text[col - 1].partner() == row.text[col]) {
-                replace(caret - unitBytes, caret + unitBytes, "")
-                return@atCaret
+            if (Appearance.current.pairs && backwards) {
+                val original = sourcePage.rows[sourcePage.index(caret)]
+                val at = original.column(caret, file.charset)
+                val before = original.text.getOrNull(at - 1)
+                val after = original.text.getOrNull(at)
+                if (before != null && after != null && (before.partner() == after ||
+                        before.quoteEnd() == after && !original.text.escapedAt(at - 1))) {
+                    replace(original.atColumn(at - 1, file.charset), original.atColumn(at + 1, file.charset), "")
+                    return@atCaret
+                }
             }
             val other = adjacent(row, i, backwards)
             replace(min(caret, other), max(caret, other), "")
@@ -743,6 +791,7 @@ internal class DocumentState(
         if (lines == 0.0 || stopped) return
         if (jump != null) halt()
         pinnedPath = null
+        editingHeaders = emptyList()
         if (dragging) {
             val destination = dragTarget
             halt()
@@ -760,6 +809,7 @@ internal class DocumentState(
         fraction = to.coerceIn(0.0, 1.0)
         val dest = file.bom + (fraction * scrollSpan).roundToLong()
         if (!dragging) {
+            editingHeaders = emptyList()
             halt()
             adjusting = held
             dragging = true
@@ -833,6 +883,7 @@ internal class DocumentState(
     fun seek(pos: Long) {
         if (stopped) return
         halt()
+        editingHeaders = emptyList()
         goTo(pos, Kind.SEEK)
     }
 

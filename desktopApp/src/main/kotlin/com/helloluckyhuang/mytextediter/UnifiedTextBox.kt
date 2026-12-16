@@ -201,9 +201,9 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                                             c.consume()
                                             continue
                                         }
-                                        down = true
                                         clicks = if (c.uptimeMillis - lastClick < 450 && (pos - lastPoint).getDistance() < 5*density.density)
                                             clicks % 3 + 1 else 1
+                                        down = clicks == 1
                                         lastClick = c.uptimeMillis
                                         lastPoint = pos
                                         doc.place(pos.x.roundToInt(), pos.y.roundToInt(), e.keyboardModifiers.isShiftPressed, clicks)

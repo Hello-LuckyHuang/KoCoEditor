@@ -241,6 +241,7 @@ internal class SkiaLines(
     data class FoldHit(val header: Long, val placeholder: Boolean)
     private data class Target(val hit: FoldHit, val left: Float, val right: Float, val top: Float, val bottom: Float)
     private var stickyRows = emptyList<DocumentState.StickyRow>()
+    private val stickyShades = HashMap<Long, Pair<String, List<Shade>>>()
     fun stickyPath(slot: Int) = if (slot in stickyRows.indices) stickyRows.take(slot + 1) else null
 
     private var stickyHeight by mutableIntStateOf(0)
@@ -509,6 +510,8 @@ internal class SkiaLines(
             number = number?.plus(advance(row))
         }
         targets = hits
+        // Keep title colors stable while the next revision's bracket index is built.
+        if (rainbow != null || pinned.isEmpty()) stickyShades.clear()
         pinned.forEachIndexed { i, scope ->
             val topY = i * h
             val y = topY + scope.visibleHeight - h
@@ -521,7 +524,9 @@ internal class SkiaLines(
             pin.paint(canvas, left - 2.45f * pad, y + (h - pin.height) / 2)
             canvas.clipRect(Rect.makeXYWH(left - pad, topY, doc.width.toFloat(), h))
             val header = source.rows[source.index(scope.header)]
-            val inks = if (header.offset == scope.header && header.text == scope.title) shades(header, codec) else emptyList()
+            val inks = if (rainbow != null && header.offset == scope.header && header.text == scope.title) {
+                shades(header, codec).also { stickyShades[scope.header] = scope.title to it }
+            } else stickyShades[scope.header]?.takeIf { it.first == scope.title }?.second.orEmpty()
             val title = layout(scope.title.expand(), shades = inks)
             title.paint(canvas, origin, y + (h - title.height) / 2)
             if (showWhitespace) drawWhitespace(canvas, title, scope.title, origin, y + h / 2, left - pad, doc.width.toFloat())

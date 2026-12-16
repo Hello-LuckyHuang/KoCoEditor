@@ -1,18 +1,37 @@
 package com.helloluckyhuang.mytextediter
 
+internal fun Char.quoteEnd(): Char? = when (this) {
+    '"', '\'', '`' -> this
+    '“' -> '”'
+    '‘' -> '’'
+    else -> null
+}
+
+internal fun String.escapedAt(column: Int): Boolean {
+    var i = column
+    while (i > 0 && this[i - 1] == '\\') i--
+    return (column - i) % 2 == 1
+}
+
 internal fun DocumentState.typeText(value: String) = enqueue {
     val c = value.singleOrNull()
-    val close = c?.partner()
+    if (!Appearance.current.pairs || c == null) return@enqueue insertNow(value)
+    val quote = c.quoteEnd()
+    val close = quote ?: c.partner()
+    val closing = c in CLOSE || c == '”' || c == '’' || quote == c
     when {
-        !Appearance.current.pairs || c == null -> insertNow(value)
         close != null && start < end -> surround(c, close)
-        start < end || close == null && c !in CLOSE -> insertNow(value)
-        else -> atCaret { row, _ ->
+        start < end || close == null && !closing -> insertNow(value)
+        else -> atCaret { _, _ ->
+            val row = sourcePage.rows[sourcePage.index(caret)]
             val col = row.column(caret, file.charset)
             val next = row.text.getOrNull(col)
+            val bytes = value.toByteArray(file.charset).size
             when {
-                c in CLOSE && next == c -> move(caret + unitBytes, false)
-                close != null -> replace(caret, caret, "$c$close", caret + unitBytes)
+                (quote != null || c == '”' || c == '’') && row.text.escapedAt(col) -> insertNow(value)
+                closing && next == c -> move(caret + bytes, false)
+                c == '\'' && row.text.getOrNull(col - 1)?.isLetterOrDigit() == true -> insertNow(value)
+                close != null -> replace(caret, caret, value + close, caret + bytes)
                 else -> insertNow(value)
             }
         }
