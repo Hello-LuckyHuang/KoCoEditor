@@ -26,7 +26,10 @@ compose.desktop {
         mainClass = "com.helloluckyhuang.mytextediter.MainKt"
         jvmArgs += listOf(
             "-Xms32m", "-Xmx768m", "-XX:TieredStopAtLevel=1", "-Dfile.encoding=UTF-8",
-            "-XX:+UseSerialGC", "-Dskiko.renderApi=SOFTWARE"
+            "-XX:+UseSerialGC", "-Dskiko.renderApi=SOFTWARE",
+            // The Windows host otherwise initializes a separate D3D device
+            // before ComposeWindow can show the software-rendered Skia frame.
+            "-Dsun.java2d.d3d=false"
         )
 
         nativeDistributions {
