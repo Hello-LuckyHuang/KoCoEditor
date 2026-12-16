@@ -1,6 +1,7 @@
 package com.helloluckyhuang.mytextediter.ui
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -18,6 +19,8 @@ import com.helloluckyhuang.mytextediter.app.Prompt
 import com.helloluckyhuang.mytextediter.language.Syntax
 import com.helloluckyhuang.mytextediter.language.lsp.LanguageServers
 import com.helloluckyhuang.mytextediter.ui.components.Accent
+import com.helloluckyhuang.mytextediter.ui.components.controlSurface
+import com.helloluckyhuang.mytextediter.ui.components.choiceSurface
 import com.helloluckyhuang.mytextediter.ui.components.ButtonText
 import com.helloluckyhuang.mytextediter.ui.components.Field
 import com.helloluckyhuang.mytextediter.ui.components.InkColor
@@ -161,7 +164,7 @@ private fun ColumnScope.FilesPanel(ws: Workspace, prompt: Prompt.Choose) {
         Field(address, Modifier.weight(1f), submit = { choose(address.text.toString()) })
         ButtonText("转到") { choose(address.text.toString()) }
     }
-    Row(Modifier.weight(1f).fillMaxWidth().background(Color.White).border(1.dp, Line)) {
+    Row(Modifier.weight(1f).fillMaxWidth().controlSurface(Color.White, Island, Line)) {
         Column(Modifier.width(122.dp).fillMaxHeight().background(Color(0xFFF8FAFB)).verticalScroll(rememberScrollState()).padding(5.dp)) {
             ButtonText("用户目录") { go(home) }
             ButtonText("桌面") { go(home.resolve("Desktop")) }
@@ -175,9 +178,10 @@ private fun ColumnScope.FilesPanel(ws: Workspace, prompt: Prompt.Choose) {
             LazyColumn(Modifier.fillMaxSize().padding(end = 13.dp), state = list) {
                 items(entries) { entry ->
                     val label = entry.path.fileName.toString()
-                    Row(Modifier.fillMaxWidth().height(27.dp)
-                        .background(if (name.text.toString() == label) Color(0xFFDAEAF7) else Color.Transparent)
-                        .combinedClickable(onClick = {
+                    val interaction = remember { MutableInteractionSource() }
+                    Row(Modifier.padding(horizontal = 3.dp).fillMaxWidth().height(27.dp)
+                        .choiceSurface(interaction, name.text.toString() == label)
+                        .combinedClickable(interactionSource = interaction, indication = null, onClick = {
                             if (entry.folder) go(entry.path) else { name.setTextAndPlaceCursorAtEnd(label); confirmation = null; error = "" }
                         }, onDoubleClick = { if (entry.folder) go(entry.path) else choose(label) })
                         .padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically) {

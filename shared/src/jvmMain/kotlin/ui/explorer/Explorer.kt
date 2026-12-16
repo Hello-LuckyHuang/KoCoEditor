@@ -7,7 +7,6 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -112,13 +111,20 @@ internal fun Explorer(ws: Workspace) {
                 ButtonText("恢复上次工作区") { ws.restoreSession() }
             }
         } else {
-            Row(Modifier.fillMaxWidth().height(29.dp).background(Chrome).clickable { tree.selected = emptySet(); current = null }
+            val rootInteraction = remember { MutableInteractionSource() }
+            Row(Modifier.padding(horizontal = 4.dp).fillMaxWidth().height(29.dp)
+                .choiceSurface(rootInteraction, rest = Chrome)
+                .clickable(rootInteraction, indication = null) { tree.selected = emptySet(); current = null }
                 .padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 FileIcon(base, true, true)
                 Label(base.name.ifBlank { base.toString() }, Modifier.weight(1f).padding(start = 6.dp), bold = true)
                 IconButton("ellipsis", "项目操作") { tree.selected = emptySet(); menu = IntOffset.Zero }
             }
-            if (tree.error.isNotEmpty()) Label(tree.error, Modifier.clickable { tree.error = "" }, Color(0xFFA43C36))
+            if (tree.error.isNotEmpty()) {
+                val dismiss = remember { MutableInteractionSource() }
+                Label(tree.error, Modifier.padding(horizontal = 4.dp).choiceSurface(dismiss)
+                    .clickable(dismiss, indication = null) { tree.error = "" }.padding(4.dp), Color(0xFFA43C36))
+            }
             Box(Modifier.fillMaxWidth().weight(1f).focusRequester(focus).onPreviewKeyEvent(::keyboard).focusable()
                 .pointerInput(base) {
                     awaitPointerEventScope {
@@ -153,7 +159,7 @@ internal fun Explorer(ws: Workspace) {
                         }
                         Row(Modifier.animateItem(fadeInSpec = tween(140), placementSpec = tween(160), fadeOutSpec = tween(100))
                             .padding(horizontal = 4.dp).fillMaxWidth().height(25.dp)
-                            .clip(RoundedCornerShape(4.dp)).background(bg).hoverable(interaction)
+                            .controlSurface(bg, CompactShape).hoverable(interaction)
                             .pointerInput(p) {
                                 var clicked = 0L
                                 awaitEachGesture {
@@ -277,6 +283,15 @@ internal fun Explorer(ws: Workspace) {
         }
     }
     val resizeCursor = remember { PointerIcon(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.E_RESIZE_CURSOR)) }
-    Box(Modifier.width(7.dp).fillMaxHeight().pointerHoverIcon(resizeCursor)
-        .draggable(rememberDraggableState { delta -> ws.width = (ws.width + delta / density).coerceIn(205f, 480f) }, Orientation.Horizontal))
+    val divider = remember { MutableInteractionSource() }
+    val hovered by divider.collectIsHoveredAsState()
+    val dragging by divider.collectIsDraggedAsState()
+    Box(Modifier.width(7.dp).fillMaxHeight().pointerHoverIcon(resizeCursor).hoverable(divider)
+        .draggable(rememberDraggableState { delta -> ws.width = (ws.width + delta / density).coerceIn(205f, 480f) },
+            Orientation.Horizontal, interactionSource = divider), contentAlignment = Alignment.Center) {
+        if (hovered || dragging) {
+            Box(Modifier.padding(vertical = 6.dp).width(2.dp).fillMaxHeight()
+                .background(if (dragging) Accent else Muted, CompactShape))
+        }
+    }
 }

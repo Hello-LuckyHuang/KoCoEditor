@@ -262,6 +262,13 @@ internal class SkiaLines(
 
     private fun arrow(canvas: Canvas, x: Float, y: Float, open: Float, hovered: Boolean) {
         val unit = min(density, lineHeight / 14f)
+        if (hovered) {
+            val half = min(9 * density, lineHeight / 2f - density)
+            if (half > 0f) {
+                paint.color = 0xFFDCEBF3.toInt()
+                canvas.drawRRect(RRect.makeXYWH(x - half, y - half, half * 2, half * 2, 4 * unit), paint)
+            }
+        }
         paint.color = if (hovered) 0xFF006BB3.toInt() else 0xFF456478.toInt()
         paint.strokeWidth = 2f * unit
         canvas.save()
@@ -543,10 +550,14 @@ internal class SkiaLines(
         pinned.forEachIndexed { i, scope ->
             val topY = i * h
             val y = topY + scope.visibleHeight - h
-            val background = if (i == hoveredSticky) 0xFFDCEBF3.toInt() else 0xFFF0F6F7.toInt()
             canvas.save()
             canvas.clipRect(Rect.makeXYWH(0f, topY, doc.width.toFloat(), scope.visibleHeight.toFloat()))
-            fill(0f, topY, doc.width.toFloat(), h, background)
+            fill(0f, topY, doc.width.toFloat(), h, 0xFFF0F6F7.toInt())
+            if (i == hoveredSticky && doc.width > 2 * density && scope.visibleHeight > 2 * density) {
+                paint.color = 0xFFDCEBF3.toInt()
+                canvas.drawRRect(RRect.makeXYWH(density, topY + density, doc.width - 2 * density,
+                    scope.visibleHeight - 2 * density, 5 * density), paint)
+            }
             scope.number?.let { drawNumber(it.toString(), y) }
             val pin = layout("↑", label = true)
             pin.paint(canvas, left - 2.45f * pad, y + (h - pin.height) / 2)

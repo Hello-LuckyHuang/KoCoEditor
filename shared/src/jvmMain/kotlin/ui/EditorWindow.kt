@@ -4,7 +4,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
@@ -34,6 +33,8 @@ import com.helloluckyhuang.mytextediter.language.languageOf
 import com.helloluckyhuang.mytextediter.language.lsp.Feature
 import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.ui.components.Accent
+import com.helloluckyhuang.mytextediter.ui.components.controlSurface
+import com.helloluckyhuang.mytextediter.ui.components.choiceSurface
 import com.helloluckyhuang.mytextediter.ui.components.ButtonText
 import com.helloluckyhuang.mytextediter.ui.components.Field
 import com.helloluckyhuang.mytextediter.ui.components.InkColor
@@ -71,13 +72,12 @@ internal fun CommandPopup(offset: IntOffset, commands: List<Command>, dismiss: (
                 else -> false
             }
         }) {
-        Column(Modifier.width(280.dp).heightIn(max = 520.dp).background(Color.White).border(1.dp, Line).verticalScroll(rememberScrollState()).padding(4.dp)) {
+        Column(Modifier.width(280.dp).heightIn(max = 520.dp).controlSurface(Color.White, Island, Line).verticalScroll(rememberScrollState()).padding(4.dp)) {
             commands.forEachIndexed { i, cmd ->
                 val source = remember { MutableInteractionSource() }
-                val hover by source.collectIsHoveredAsState()
                 Row(Modifier.fillMaxWidth().height(28.dp)
-                    .background(if (hover || selected == i) Color(0xFFDCEEF9) else Color.Transparent)
-                    .hoverable(source).clickable(source, indication = null) { apply(cmd) }.padding(horizontal = 12.dp),
+                    .choiceSurface(source, selected == i)
+                    .clickable(source, indication = null) { apply(cmd) }.padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(23.dp)) { commandIcon(cmd.name)?.let { Icon(it) } }
                     Label(cmd.name, Modifier.weight(1f))
@@ -92,7 +92,7 @@ internal fun CommandPopup(offset: IntOffset, commands: List<Command>, dismiss: (
 internal fun CompletionPopup(client: CodeSupport, offset: IntOffset) {
     Popup(alignment = Alignment.TopStart, offset = offset, onDismissRequest = client::dismiss,
         properties = PopupProperties(focusable = false)) {
-        Column(Modifier.background(Color.White).widthIn(200.dp, 480.dp).border(1.dp, Line).padding(3.dp)) {
+        Column(Modifier.widthIn(200.dp, 480.dp).controlSurface(Color.White, Island, Line).padding(3.dp)) {
             client.choices.forEachIndexed { i, item ->
                 ButtonText(item.label, active = i == client.choice) {
                     client.choice = i
@@ -206,7 +206,7 @@ private fun SearchBar(e: Editor) {
     LaunchedEffect(e.focus) { focus.requestFocus() }
     val input = if (e.jumping) e.lineNumber else e.searchField
     LaunchedEffect(input.text, e.replacement.text) { e.result = "" }
-    Column(Modifier.fillMaxWidth().background(Paper).padding(8.dp, 3.dp).onPreviewKeyEvent {
+    Column(Modifier.fillMaxWidth().padding(5.dp, 3.dp).controlSurface(Paper).padding(8.dp, 3.dp).onPreviewKeyEvent {
         if (it.type != KeyEventType.KeyDown || e.jumping || input.composition != null) false
         else if (it.isAltPressed) e.key(it, false)
         else if (it.key == Key.Enter && it.isShiftPressed) { e.find(true); true } else false
@@ -309,7 +309,7 @@ internal fun EditorWindow(ws: Workspace, trace: StartupTrace?) {
 
 @Composable
 private fun ColumnScope.EditorContent(editor: Editor, trace: StartupTrace?) {
-    if (editor.external) Row(Modifier.fillMaxWidth().background(Color(0xFFFFF2D7)), verticalAlignment = Alignment.CenterVertically) {
+    if (editor.external) Row(Modifier.fillMaxWidth().padding(5.dp, 3.dp).controlSurface(Color(0xFFFFF2D7)), verticalAlignment = Alignment.CenterVertically) {
         Label("磁盘文件已更改或移除", Modifier.weight(1f).padding(start = 10.dp))
         ButtonText("重新加载") { editor.workspace.reload(editor) }
         ButtonText("稍后提醒") { editor.external = false }
@@ -318,7 +318,7 @@ private fun ColumnScope.EditorContent(editor: Editor, trace: StartupTrace?) {
     Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
     UnifiedTextBox(editor, Modifier.weight(1f).fillMaxWidth(), trace)
     editor.help?.let { message ->
-        Row(Modifier.fillMaxWidth().background(Paper).padding(start = 12.dp),
+        Row(Modifier.fillMaxWidth().padding(5.dp, 3.dp).controlSurface(Paper).padding(start = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Label("语言服务", Modifier.weight(1f), Accent, true)
             IconButton("x", "关闭  Esc") { editor.help = null; editor.focus++ }

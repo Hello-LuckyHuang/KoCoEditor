@@ -6,7 +6,6 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
@@ -23,7 +22,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 internal val Chrome = Color(0xFFEEF0F3)
-internal val Island = RoundedCornerShape(7.dp)
+internal val Island = PanelShape
 internal val Selected = Color(0xFFDCEAEF)
 internal val Muted = Color(0xFF617080)
 
@@ -49,10 +48,7 @@ internal fun EmptyWorkspace(ws: Workspace, trace: StartupTrace?) {
 @Composable
 private fun StartAction(icon: String, title: String, shortcut: String, run: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
-    val hover by interaction.collectIsHoveredAsState()
-    val focused by interaction.collectIsFocusedAsState()
-    Row(Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(5.dp))
-        .background(if (hover || focused) Selected else Color.Transparent)
+    Row(Modifier.fillMaxWidth().height(34.dp).choiceSurface(interaction)
         .clickable(interaction, indication = null, onClick = run).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(icon, Accent)
@@ -110,10 +106,15 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                 } else ""
                 Row(Modifier.animateItem(fadeInSpec = tween(135), placementSpec = tween(165), fadeOutSpec = tween(115))
                     .fillMaxHeight().widthIn(min = 106.dp, max = 234.dp)
-                    .background(if (selected) Color.White else if (hover) Chrome else Color.Transparent)
-                    .hoverable(interaction).drawWithContent {
+                    .padding(horizontal = 2.dp, vertical = 3.dp)
+                    .choiceSurface(interaction, selected, Color.White)
+                    .drawWithContent {
                         drawContent()
-                        if (selected) drawRect(Accent, Offset(0f, size.height - 2.dp.toPx()), Size(size.width, 2.dp.toPx()))
+                        if (selected) {
+                            val inset = 7.dp.toPx()
+                            drawRoundRect(Accent, Offset(inset, size.height - 2.dp.toPx()),
+                                Size(size.width - 2 * inset, 2.dp.toPx()), CornerRadius(1.dp.toPx()))
+                        }
                     }.pointerInput(tab) {
                         awaitPointerEventScope {
                             while (true) {
@@ -136,7 +137,8 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                                 delta = 0f
                             }
                         }
-                    }.combinedClickable(onClick = { ws.activate(tab) }, onDoubleClick = { ws.activate(tab); tab.pinned = true })
+                    }.combinedClickable(interactionSource = interaction, indication = null,
+                        onClick = { ws.activate(tab) }, onDoubleClick = { ws.activate(tab); tab.pinned = true })
                     .padding(start = 10.dp, end = 5.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FileIcon(path)
@@ -144,7 +146,7 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                     Label(name + suffix, Modifier.weight(1f, fill = false),
                         if (selected) InkColor else Muted, selected)
                     if (tab.dirty && !hover) {
-                        Icon("circle", Accent, Modifier.size(20.dp).clickable { tab.close() }.padding(5.dp))
+                        Icon("circle", Accent, Modifier.size(20.dp).clip(CompactShape).clickable { tab.close() }.padding(5.dp))
                     } else IconButton("x", "关闭标签", compact = true, onClick = tab::close)
                     if (menu === tab && tab in tabs) {
                         val i = tabs.indexOf(tab)

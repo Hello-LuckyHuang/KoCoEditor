@@ -3,11 +3,9 @@ package com.helloluckyhuang.mytextediter.ui
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
@@ -63,12 +61,12 @@ internal fun IconButton(name: String, label: String, active: Boolean = false, co
         else -> Color.Transparent
     }
     TooltipArea(tooltip = {
-        Box(Modifier.background(Color(0xFF323A46), RoundedCornerShape(4.dp)).padding(7.dp,4.dp)) {
+        Box(Modifier.controlSurface(Color(0xFF323A46), CompactShape).padding(7.dp,4.dp)) {
             Label(label, color = Color.White)
         }
     }, delayMillis = 550) {
-        Box(Modifier.size(if (compact) 20.dp else 26.dp).clip(RoundedCornerShape(4.dp))
-            .background(background).semantics { contentDescription = label }
+        Box(Modifier.size(if (compact) 20.dp else 26.dp)
+            .controlSurface(background, CompactShape).semantics { contentDescription = label }
             .clickable(source, indication = null, role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center) {
             Icon(name, if (active) Accent else if (hover || focused) InkColor else Muted,

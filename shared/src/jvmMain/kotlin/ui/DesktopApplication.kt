@@ -1,5 +1,7 @@
 package com.helloluckyhuang.mytextediter.ui
 
+import androidx.compose.foundation.LocalScrollbarStyle
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
@@ -38,7 +40,10 @@ fun launchEditor(args: Array<String>) {
                 state = rememberWindowState(width = 1060.dp, height = 720.dp, position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center)),
                 title = workspace.active?.title ?: NAME, icon = AppIcon
             ) {
-                EditorWindow(workspace, tab.trace)
+                val scrollbars = LocalScrollbarStyle.current
+                CompositionLocalProvider(LocalScrollbarStyle provides remember(scrollbars) { scrollbars.copy(shape = CircleShape) }) {
+                    EditorWindow(workspace, tab.trace)
+                }
                 if (tab.trace != null) LaunchedEffect(tab.trace) {
                     tab.trace.finish()
                     if (System.getenv("MTE_BENCH_EXIT") == "1" && workspace.active?.dirty != true) windows.remove(tab)

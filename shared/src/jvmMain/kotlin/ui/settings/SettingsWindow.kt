@@ -1,6 +1,8 @@
 package com.helloluckyhuang.mytextediter.ui.settings
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.shape.CircleShape
+import com.helloluckyhuang.mytextediter.ui.components.CompactShape
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -37,6 +39,8 @@ import com.helloluckyhuang.mytextediter.settings.EditorSettings
 import com.helloluckyhuang.mytextediter.settings.MAX_SIZE
 import com.helloluckyhuang.mytextediter.settings.MIN_SIZE
 import com.helloluckyhuang.mytextediter.ui.components.Accent
+import com.helloluckyhuang.mytextediter.ui.components.controlSurface
+import com.helloluckyhuang.mytextediter.ui.components.choiceSurface
 import com.helloluckyhuang.mytextediter.ui.components.ButtonText
 import com.helloluckyhuang.mytextediter.ui.components.Field
 import com.helloluckyhuang.mytextediter.ui.components.InkColor
@@ -94,17 +98,11 @@ private fun SettingsNavigation(current: SettingsPage?, select: (SettingsPage) ->
         for (page in SettingsPage.entries) {
             val selected = current == page
             val interaction = remember { MutableInteractionSource() }
-            val hovered by interaction.collectIsHoveredAsState()
-            val focused by interaction.collectIsFocusedAsState()
-            val background = when {
-                selected -> Selected
-                focused || hovered -> Color(0xFFE4EBEF)
-                else -> Color.Transparent
-            }
-            Row(Modifier.fillMaxWidth().height(37.dp).background(background)
+            Row(Modifier.padding(horizontal = 6.dp, vertical = 1.dp).fillMaxWidth().height(35.dp)
+                .choiceSurface(interaction, selected, Selected)
                 .selectable(selected, interaction, indication = null, role = Role.Tab) { select(page) },
                 verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(3.dp).height(23.dp).background(if (selected) Accent else Color.Transparent))
+                Box(Modifier.width(3.dp).height(23.dp).background(if (selected) Accent else Color.Transparent, CircleShape))
                 Label(page.title, Modifier.padding(start = 16.dp), if (selected) Accent else InkColor, selected)
             }
         }
@@ -233,16 +231,14 @@ internal fun SettingsWindow(ws: Workspace) {
                                     Label("搜索系统字体")
                                     Field(search, Modifier.weight(1f))
                                 }
-                                Box(Modifier.height(146.dp).fillMaxWidth().border(1.dp, Line).padding(1.dp)) {
+                                Box(Modifier.height(146.dp).fillMaxWidth().controlSurface(Color.White, outline = Line).padding(3.dp)) {
                                     if (filtered.isEmpty()) Label("没有匹配的字体", Modifier.padding(8.dp), Muted)
                                     LazyColumn(Modifier.fillMaxSize().padding(end = 13.dp).selectableGroup(), state = list) {
                                         items(filtered, key = { it }) { name ->
                                             val selected = draft.font == name
                                             val interaction = remember { MutableInteractionSource() }
-                                            val hover by interaction.collectIsHoveredAsState()
-                                            val focused by interaction.collectIsFocusedAsState()
-                                            val bg = if (selected) Selected else if (hover || focused) Paper else Color.White
-                                            Box(Modifier.fillMaxWidth().height(26.dp).background(bg)
+                                            Box(Modifier.fillMaxWidth().height(26.dp)
+                                                .choiceSurface(interaction, selected, Selected)
                                                 .selectable(selected, interaction, indication = null) { draft = draft.copy(font = name) }
                                                 .padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
                                                 Label(name, color = if (selected) Accent else InkColor, bold = selected)
@@ -299,7 +295,7 @@ internal fun SettingsWindow(ws: Workspace) {
 
 @Composable
 private fun FontPreview(font: String, sizeSp: Int, wrap: Boolean, modifier: Modifier) {
-    Canvas(modifier.background(Color.White).border(1.dp, Line).padding(9.dp).clipToBounds()) {
+    Canvas(modifier.controlSurface(Color.White, outline = Line).padding(9.dp).clipToBounds()) {
         val text = "示例文本   AaBb   0123456789\nThe quick brown fox jumps over the lazy dog."
         TextLayout(font, sizeSp.sp.toPx()).use { layout ->
             val paragraph = layout.paragraph(text, if (wrap) size.width else 100000f)
@@ -311,12 +307,10 @@ private fun FontPreview(font: String, sizeSp: Int, wrap: Boolean, modifier: Modi
 @Composable
 private fun Check(label: String, description: String, checked: Boolean, change: (Boolean) -> Unit) {
     val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val focused by interaction.collectIsFocusedAsState()
-    Row(Modifier.fillMaxWidth().background(if (hovered || focused) Paper else Color.Transparent)
+    Row(Modifier.fillMaxWidth().choiceSurface(interaction)
         .toggleable(checked, interaction, indication = null, role = Role.Checkbox, onValueChange = change)
         .padding(horizontal = 6.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        Canvas(Modifier.padding(top = 2.dp).size(15.dp).background(if (checked) Accent else Color.White).border(1.dp, Accent)) {
+        Canvas(Modifier.padding(top = 2.dp).size(15.dp).controlSurface(if (checked) Accent else Color.White, CompactShape, Accent)) {
             if (checked) {
                 val u = this.size.width / 15
                 drawLine(Color.White, Offset(3*u, 7*u), Offset(6*u, 10*u), 1.8f*u)

@@ -1,6 +1,8 @@
 package com.helloluckyhuang.mytextediter.ui.components
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicText
@@ -22,6 +24,35 @@ internal val Accent = Color(0xFF006955)
 internal val Line = Color(0xFFD5DFE2)
 internal val Paper = Color(0xFFF3F7F8)
 
+internal val CompactShape = RoundedCornerShape(4.dp)
+internal val ControlShape = RoundedCornerShape(5.dp)
+internal val PanelShape = RoundedCornerShape(7.dp)
+
+internal fun Modifier.controlSurface(fill: Color, shape: Shape = ControlShape, outline: Color? = null): Modifier {
+    val surface = clip(shape).background(fill)
+    return if (outline == null) surface else surface.border(1.dp, outline, shape)
+}
+
+@Composable
+internal fun Modifier.choiceSurface(
+    source: MutableInteractionSource,
+    selected: Boolean = false,
+    selectedColor: Color = Color(0xFFDCEEF9),
+    rest: Color = Color.Transparent,
+): Modifier {
+    val hover by source.collectIsHoveredAsState()
+    val focus by source.collectIsFocusedAsState()
+    val pressed by source.collectIsPressedAsState()
+    val fill = when {
+        pressed -> Color(0xFFC8DEEC)
+        selected && (hover || focus) -> Color(0xFFD0E5F2)
+        selected -> selectedColor
+        hover || focus -> Color(0xFFE4EBEF)
+        else -> rest
+    }
+    return controlSurface(fill, CompactShape)
+}
+
 @Composable
 internal fun Label(value: String, modifier: Modifier = Modifier, color: Color = InkColor, bold: Boolean = false) {
     BasicText(value, modifier, style = TextStyle(color = color, fontSize = 13.sp,
@@ -33,14 +64,15 @@ internal fun Label(value: String, modifier: Modifier = Modifier, color: Color = 
 internal fun ButtonText(value: String, active: Boolean = false, primary: Boolean = false, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val hover by source.collectIsHoveredAsState()
+    val focused by source.collectIsFocusedAsState()
     val down by source.collectIsPressedAsState()
     val bg = when {
-        primary -> if (hover || down) Color(0xFF005948) else Accent
+        primary -> if (hover || focused || down) Color(0xFF005948) else Accent
         active || down -> Color(0xFFC8DEEC)
-        hover -> Color(0xFFDFEAF3)
+        hover || focused -> Color(0xFFDFEAF3)
         else -> Color.Transparent
     }
-    Box(Modifier.height(27.dp).background(bg).hoverable(source)
+    Box(Modifier.height(27.dp).controlSurface(bg)
         .clickable(source, indication = null, onClick = onClick).padding(horizontal = 11.dp),
         contentAlignment = Alignment.Center) {
         Label(value, color = if (primary) Color.White else InkColor)
@@ -51,8 +83,11 @@ internal fun ButtonText(value: String, active: Boolean = false, primary: Boolean
 internal fun Field(state: TextFieldState, modifier: Modifier = Modifier,
                    multi: Boolean = false, submit: (() -> Unit)? = null) {
     var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
     BasicTextField(state,
-        modifier.background(Color.White).border(1.dp, if (focused) Accent else Line)
+        modifier.controlSurface(Color.White, outline = if (focused) Accent else if (hovered) Accent.copy(alpha = 0.55f) else Line)
+            .hoverable(interaction)
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent {
                 if (it.type == KeyEventType.KeyDown && it.key == Key.Enter && state.composition == null && submit != null) {

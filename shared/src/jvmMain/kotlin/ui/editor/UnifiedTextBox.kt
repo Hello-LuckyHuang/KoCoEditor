@@ -1,6 +1,9 @@
 package com.helloluckyhuang.mytextediter.ui.editor
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -301,7 +304,9 @@ private fun ScrollTrack(vertical: Boolean, fraction: () -> Double, extent: () ->
     val portion by rememberUpdatedState(extent)
     var held by remember { mutableStateOf(false) }
     fun thumb(total: Float) = (total * portion()).toFloat().coerceIn(min(minThumb, total), total)
-    Canvas(length.background(Color(0xFFF4F6F8)).pointerInput(vertical, minThumb) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    Canvas(length.background(Color(0xFFF4F6F8), CircleShape).hoverable(interaction).pointerInput(vertical, minThumb) {
         awaitPointerEventScope {
             var grab = 0f
             while (true) {
@@ -328,11 +333,11 @@ private fun ScrollTrack(vertical: Boolean, fraction: () -> Double, extent: () ->
         val span = thumb(total)
         if (span < total) {
             val pos = ((total - span) * current()).toFloat()
-            val inset = if (held) 2.dp.toPx() else 4.dp.toPx()
-            drawRoundRect(if (held) Color(0xFF617582) else Color(0xFF9BA9B2),
+            val inset = if (held || hovered) 2.dp.toPx() else 4.dp.toPx()
+            drawRoundRect(if (held) Color(0xFF617582) else if (hovered) Color(0xFF80939F) else Color(0xFF9BA9B2),
                 if (vertical) Offset(inset, pos) else Offset(pos, inset),
                 if (vertical) Size(size.width - 2*inset, span) else Size(span, size.height - 2*inset),
-                CornerRadius(2.dp.toPx()))
+                CornerRadius(6.dp.toPx()))
         }
     }
 }

@@ -5,7 +5,6 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.*
@@ -192,10 +191,16 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
             Box(Modifier.fillMaxWidth().weight(1f).clip(Island).background(Color.White)) {
                 LazyColumn(Modifier.fillMaxSize().padding(end = 12.dp),state = list) {
                     itemsIndexed(rows) { i,row ->
-                        Column(Modifier.fillMaxWidth().clickable { open(row) }) {
-                            if (!quick && rows.getOrNull(i-1)?.path != row.path)
-                                Label(root.relativize(row.path).toString(),Modifier.fillMaxWidth().background(Paper).padding(7.dp),Accent,true)
-                            Row(Modifier.fillMaxWidth().height(27.dp).background(if (i == index) Selected else Color.Transparent)
+                        Column(Modifier.padding(horizontal = 3.dp)) {
+                            if (!quick && rows.getOrNull(i-1)?.path != row.path) {
+                                val header = remember { MutableInteractionSource() }
+                                Label(root.relativize(row.path).toString(), Modifier.fillMaxWidth()
+                                    .choiceSurface(header, rest = Paper)
+                                    .clickable(header, indication = null) { open(row) }.padding(7.dp), Accent, true)
+                            }
+                            val interaction = remember { MutableInteractionSource() }
+                            Row(Modifier.fillMaxWidth().height(27.dp).choiceSurface(interaction, i == index, Selected)
+                                .clickable(interaction, indication = null) { open(row) }
                                 .padding(horizontal = 10.dp),verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (quick) {
