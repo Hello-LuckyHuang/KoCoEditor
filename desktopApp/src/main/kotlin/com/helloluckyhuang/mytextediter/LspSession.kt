@@ -61,6 +61,7 @@ internal class LspSession(
     private val closing = AtomicBoolean()
     private var server: LanguageServer? = null
     private var sync = TextDocumentSyncKind.Full
+    private var supportsHighlights = false
     private var notifySave = false
     private var saveWithText = false
     private var previous = ""
@@ -101,6 +102,7 @@ internal class LspSession(
                             }
                             hover = HoverCapabilities().apply { contentFormat = listOf("plaintext", "markdown") }
                             definition = DefinitionCapabilities()
+                            documentHighlight = DocumentHighlightCapabilities()
                             publishDiagnostics = PublishDiagnosticsCapabilities().apply { versionSupport = true }
                             synchronization = SynchronizationCapabilities().apply { didSave = true }
                         }
@@ -108,6 +110,7 @@ internal class LspSession(
                 }
                 val caps = remote.initialize(params).get(90, TimeUnit.SECONDS).capabilities
                 if (closing.get()) return@execute
+                supportsHighlights = caps.documentHighlightProvider?.let { it.left == true || it.right != null } == true
                 val options = caps.textDocumentSync
                 sync = options?.left ?: options?.right?.change ?: TextDocumentSyncKind.Full
                 val save = options?.right?.save
@@ -138,6 +141,21 @@ internal class LspSession(
         if (saved && notifySave) remote.textDocumentService.didSave(
             DidSaveTextDocumentParams(id, if (saveWithText) text else null)
         )
+    }
+
+    // Automatic highlighting never interferes with explicit completion/hover requests.
+    fun highlights(pos: Position, revision: Int): CompletableFuture<List<DocumentHighlight>> {
+        val result = CompletableFuture<List<DocumentHighlight>>()
+        submit { remote ->
+            if (result.isDone || !supportsHighlights || revision != version || sync == TextDocumentSyncKind.None) {
+                result.complete(emptyList())
+            } else {
+                val request = remote.textDocumentService.documentHighlight(DocumentHighlightParams(id, pos))
+                result.whenComplete { _, _ -> if (!request.isDone) request.cancel(true) }
+                request.whenComplete { items, _ -> result.complete(items.orEmpty()) }
+            }
+        }
+        return result.completeOnTimeout(emptyList(), 3, TimeUnit.SECONDS)
     }
 
     fun request(feature: Feature, pos: Position, respond: (Answer) -> Unit) = submit { remote ->

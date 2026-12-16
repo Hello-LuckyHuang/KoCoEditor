@@ -50,7 +50,9 @@ Windows x64 桌面文本编辑器。项目用 Kotlin、Compose Desktop 和 Skia�
 
 - 输入左圆括号、方括号或大括号时补齐右括号。选中文本后输入左括号可包裹选区。输入已有的右括号可跳过该字符，在空括号内按退格可删除一对。按回车继承缩进，在成对括号之间回车会留出缩进的空行。
 - 将光标放在括号旁，编辑器会标出匹配的一对。单击行号右侧三角形可折叠或展开大括号作用域。Python 还会依据冒号和缩进识别作用域。折叠只影响显示。
-- 向下滚动时顶部最多固定三层作用域，单击固定行可返回对应位置。正文以四个空格为一级绘制缩进引导线。可在设置中分别关闭自动配对、作用域吸顶或缩进引导线。
+- 向下滚动时顶部最多固定三层作用域，单击固定行可返回对应位置。编辑器根据当前读取范围内的缩进变化推断每级两个或四个空格，制表符按四个空格显示。块内空行延续引导线，光标所在的连续缩进块用深青色标出。可在设置中分别关闭自动配对、作用域吸顶或缩进引导线。
+- “同名符号高亮”默认开启。光标停在词内或词尾时，浅蓝色标出区分大小写的完整匹配。已连接的语言服务若返回 `textDocument/documentHighlight` 结果，编辑器会按符号引用更新标记，并以橙色区分写入位置。移动光标不会自动启动语言服务。
+- “选中文本高亮”默认开启。选中不超过 8 KiB 的非空白文本时，浅黄色标出相同片段，支持跨行和部分词匹配。原选区保留蓝色。两个高亮选项可在设置中分别关闭。本地匹配在后台按页更新，跨越当前读取范围边缘或折叠空隙的片段可能不显示。
 - 结构分析在后台使用本地词法规则，跳过能识别的注释和字符串。不超过 2 MiB 时分析全文，超过时分析当前读取范围，跨范围的匹配和作用域可能缺失。每次最多处理 12 万个括号。识别结果可能受复杂语法和不完整代码影响。
 - 行操作要求选区位于当前读取范围内且包含完整可编辑行。查找替换区分大小写，按字面匹配。全部替换支持不超过 8 MiB 的文件，结果最多 16 Mi 个 UTF-16 代码单元，可一次撤销。更大的文件可逐个替换。
 
@@ -145,6 +147,7 @@ Get-Content desktopApp\build\test-results\test\*DocumentTest*.xml
 
 ## 参考资料
 
+- [VS Code 缩进引导线](https://github.com/microsoft/vscode/blob/main/src/vs/editor/common/model/guidesTextModelPart.ts)和[符号高亮](https://github.com/microsoft/vscode/blob/main/src/vs/editor/contrib/wordHighlighter/browser/wordHighlighter.ts)用于参考空行层级、活动范围和语义高亮回退行为。
 - [LSP 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/) 和 [Eclipse LSP4J](https://github.com/eclipse-lsp4j/lsp4j/blob/main/documentation/README.md) 用于语言服务通信。
 - [Python LSP Server](https://github.com/python-lsp/python-lsp-server) 用于 Python 集成验证。
 

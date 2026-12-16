@@ -3,6 +3,8 @@ package com.helloluckyhuang.mytextediter
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.*
+import kotlinx.coroutines.future.await
+import org.eclipse.lsp4j.DocumentHighlightKind
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.Position
@@ -58,6 +60,16 @@ internal class LanguageSnapshot(val file: TextFile) {
         return maxOf(0, a - 1)
     }
 
+    fun symbolPosition(at: Long): Position {
+        var column = index(at)
+        // The caret at the right edge still identifies the preceding token.
+        if (column > 0 && (column == text.length || !wordPart(text.codePointAt(column)))) {
+            column = text.offsetByCodePoints(column, -1)
+        }
+        val line = lines.binarySearch(column).let { if (it < 0) -it - 2 else it }
+        return Position(line, column - lines[line])
+    }
+
     fun byteAt(index: Int) = offsets[index.coerceIn(0, text.length)].toLong()
     fun byteAt(pos: Position): Long {
         val row = pos.line.coerceIn(lines.indices)
@@ -73,7 +85,8 @@ internal class CodeSupport(
     val path: Path, private val scope: CoroutineScope, private val editor: Editor
 ) : LspEvents, AutoCloseable {
     private val session = LspSession(path, languageOf(path), this)
-    private var snapshot: LanguageSnapshot? = null
+    var snapshot by mutableStateOf<LanguageSnapshot?>(null)
+        private set
     private var pending: Job? = null
     private var closed = false
     private var revision = 0
@@ -118,6 +131,21 @@ internal class CodeSupport(
             Mark(start, maxOf(start + 1, snap.byteAt(it.range.end)), color.toArgb())
         }
         badge = if (items.isEmpty()) "LSP 就绪" else "LSP · ${items.size} 个问题"
+    }
+
+    suspend fun highlights(snap: LanguageSnapshot, at: Long): List<Mark> {
+        if (closed || failed || snapshot !== snap) return emptyList()
+        val items = session.highlights(snap.symbolPosition(at), revision).await()
+        if (closed || failed || snapshot !== snap) return emptyList()
+        return withContext(Dispatchers.Default) {
+            items.mapNotNull { item ->
+                val range = item.range ?: return@mapNotNull null
+                val start = snap.byteAt(range.start)
+                val end = snap.byteAt(range.end)
+                if (end <= start) return@mapNotNull null
+                Mark(start, end, if (item.kind == DocumentHighlightKind.Write) 0xFFFFE0AE.toInt() else 0xFFCDE9F7.toInt())
+            }.sortedBy { it.start }
+        }
     }
 
     fun nextProblem() {

@@ -331,7 +331,8 @@ internal class DocumentState(
     // Serialize input only while a new caret window is being read. Scroll samples
     // can be superseded. Edits, keyboard commands and save must remain ordered.
     private val commands = ArrayDeque<() -> Unit>()
-    private var loadingEdit = false
+    var loadingEdit by mutableStateOf(false)
+        private set
     private var editingJob: Job? = null
     var locked by mutableStateOf(false)
         private set

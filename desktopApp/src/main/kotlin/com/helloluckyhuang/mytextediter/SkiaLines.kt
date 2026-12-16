@@ -171,7 +171,13 @@ internal class SkiaLines(
         canvas.restore()
     }
 
-    fun draw(canvas: Canvas, doc: DocumentState, blink: Boolean, problems: List<Mark>, hoveredSticky: Int = -1, hoveredFold: FoldHit? = null) {
+    private var indent: IndentGuides? = null
+    private var bodyIndent: IndentGuides? = null
+
+    fun draw(
+        canvas: Canvas, doc: DocumentState, blink: Boolean, problems: List<Mark>,
+        hoveredSticky: Int = -1, hoveredFold: FoldHit? = null, occurrences: Occurrences? = null
+    ) {
         val motion = doc.foldMotion
         if (motion == null) bodyStates = null
         else if (bodyStates == null) bodyStates = Continuations()
@@ -195,7 +201,15 @@ internal class SkiaLines(
         fill(0f, 0f, left - pad, doc.height.toFloat(), 0xFFF4F7F9.toInt())
         val ready = doc.featuresReady
         val guides = ready && Appearance.current.guides
-        val spaceWidth = if (guides) layout(" ").maxIntrinsicWidth else 0f
+        fun guidesFor(page: Page, previous: IndentGuides?): IndentGuides? {
+            if (!guides) return null
+            val map = previous?.takeIf { it.source === page } ?: IndentGuides(page, syntax.language == "python")
+            map.update(doc.caret)
+            return map
+        }
+        indent = guidesFor(source, indent)
+        bodyIndent = if (motion != null) guidesFor(opened?.source ?: doc.sourcePage, bodyIndent) else null
+        val spaceWidth = if (guides) layout("    ").maxIntrinsicWidth / 4 else 0f
         val match = if (ready) doc.match() else null
         val pinned = if (ready) doc.sticky() else emptyList()
         val pinnedBottom = pinned.lastOrNull()?.let { (pinned.size - 1) * lineHeight + it.visibleHeight } ?: 0
@@ -251,21 +265,44 @@ internal class SkiaLines(
                     start = original.text.expandedIndex(original.column(row.offset, codec)))
             fun x(at: Long) = origin + paragraph.edge(row.text, row.column(at, codec))
             if (cursor && doc.start == doc.end) fill(left - pad, y, doc.width.toFloat(), h, 0xFFF7FAFC.toInt())
+            if (occurrences != null && occurrences.source === source) {
+                val spans = occurrences.rows[index]
+                if (spans != null) {
+                    val offset = if (original === row) 0 else original.column(row.offset, codec)
+                    // Dense matches on a long, unwrapped LTR line should only
+                    // generate native selection boxes for the visible columns.
+                    val clip = spans.size > 12 && paragraph.maxIntrinsicWidth > doc.width && value.all { it.code < 128 }
+                    val leftColumn = if (clip) paragraph.getGlyphPositionAtCoordinate(left - pad - origin, 0f).position - 1 else 0
+                    val rightColumn = if (clip) paragraph.getGlyphPositionAtCoordinate(doc.width - origin, 0f).position + 1 else value.length
+                    fun display(column: Int) = if (value.length == row.text.length) column else row.text.expandedIndex(column)
+                    for (span in spans) {
+                        if (span.from >= offset + row.text.length) break
+                        if (span.to <= offset) continue
+                        val a = display(maxOf(0, span.from - offset))
+                        if (a >= rightColumn) break
+                        val b = display(minOf(row.text.length, span.to - offset))
+                        if (b <= leftColumn) continue
+                        for (box in paragraph.getRectsForRange(a, b, RectHeightMode.MAX, RectWidthMode.TIGHT)) {
+                            val rect = box.rect
+                            fill(origin + rect.left, y + density, rect.right - rect.left, h - 2 * density, span.color)
+                        }
+                    }
+                }
+            }
             if (doc.start < doc.end && row.offset < doc.end && row.end > doc.start) {
                 val from = x(doc.start)
                 val to = x(doc.end) + if (doc.end >= row.end && row.delimiter.isNotEmpty()) cell else 0
                 fill(from, y, max(1f, to - from), h, 0xFFBADDF8.toInt())
             }
-            if (guides && !row.continued) {
-                var spaces = 0
-                for (c in row.text) {
-                    if (c != ' ' && c != '\t') break
-                    if (spaces % 4 == 0) {
-                        val guide = origin + spaces * spaceWidth
-                        if (guide > doc.width) break
-                        fill(guide, y, density, h, 0xFFD8E2E8.toInt())
-                    }
-                    spaces += if (c == '\t') 4 else 1
+            val guideMap = if (body) bodyIndent else indent
+            if (guideMap != null && !row.continued) {
+                for (level in 1..guideMap.count(index)) {
+                    val guide = origin + (level - 1) * guideMap.step * spaceWidth
+                    if (guide > doc.width) break
+                    if (guide < left - pad) continue
+                    val active = guideMap.isActive(index, level)
+                    fill(guide.roundToInt().toFloat(), y, if (active) 1.5f * density else density, h,
+                        if (active) 0xFF43889E.toInt() else 0xFFD5E0E7.toInt())
                 }
             }
             fun highlight(pos: Long) {

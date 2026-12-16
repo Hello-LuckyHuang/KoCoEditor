@@ -88,6 +88,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
     val size = with(density) { editor.zoom.sp.toPx() }
     val syntax = remember(editor.path, editor.keywords) { Syntax(languageOf(editor.path), editor.keywords) }
     val settings = Appearance.current
+    val occurrences = if (doc.featuresReady) rememberOccurrences(doc, editor.code, settings) else null
     val lines = remember(syntax, size, density, settings) {
         SkiaLines(size, density.density, syntax, settings.font)
     }
@@ -162,7 +163,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                 Canvas(Modifier.fillMaxSize()) {
                     if (doc.uses(lines)) {
                         drawIntoCanvas {
-                            lines.draw(it.skiaCanvas, doc, active && visible, editor.code?.problems.orEmpty(), hoveredSticky, hoveredFold)
+                            lines.draw(it.skiaCanvas, doc, active && visible, editor.code?.problems.orEmpty(), hoveredSticky, hoveredFold, occurrences?.value)
                         }
                         trace?.painted(false)
                         if (!firstPaint.isCompleted) firstPaint.complete(Unit)
