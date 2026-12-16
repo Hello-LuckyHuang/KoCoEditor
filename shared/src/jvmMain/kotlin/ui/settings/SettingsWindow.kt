@@ -27,7 +27,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.DialogWindow
 import androidx.compose.ui.window.rememberDialogState
-import com.helloluckyhuang.mytextediter.app.Editor
+import com.helloluckyhuang.mytextediter.workspace.Workspace
+import com.helloluckyhuang.mytextediter.ui.IconButton
 import com.helloluckyhuang.mytextediter.editor.layout.TextLayout
 import com.helloluckyhuang.mytextediter.language.Syntax
 import com.helloluckyhuang.mytextediter.settings.Appearance
@@ -119,7 +120,7 @@ private fun Section(title: String) {
 }
 
 @Composable
-internal fun SettingsWindow(editor: Editor) {
+internal fun SettingsWindow(ws: Workspace) {
     val original = remember { Appearance.current }
     var page by remember { mutableStateOf(SettingsPage.Font) }
     val filter = rememberTextFieldState()
@@ -146,7 +147,7 @@ internal fun SettingsWindow(editor: Editor) {
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    fun close() { if (!saving) editor.dismiss() }
+    fun close() { if (!saving) ws.dismiss() }
     fun setSize(n: Int) = sizeInput.setTextAndPlaceCursorAtEnd(n.coerceIn(MIN_SIZE, MAX_SIZE).toString())
     fun save() {
         if (saving) return
@@ -157,8 +158,8 @@ internal fun SettingsWindow(editor: Editor) {
         scope.launch {
             try {
                 Appearance.save(settings)
-                editor.resetZoom()
-                editor.dismiss()
+                ws.active?.resetZoom()
+                ws.dismiss()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = e.message ?: "无法保存设置" }
             finally { saving = false }
@@ -255,9 +256,9 @@ internal fun SettingsWindow(editor: Editor) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Label(draft.font, Modifier.weight(1f), bold = true)
                                     Label("字号")
-                                    ButtonText("−") { setSize(preview - 1) }
+                                    IconButton("minus", "减小字号") { setSize(preview - 1) }
                                     Field(sizeInput, Modifier.width(52.dp), submit = ::save)
-                                    ButtonText("+") { setSize(preview + 1) }
+                                    IconButton("plus", "增大字号") { setSize(preview + 1) }
                                     Label("$MIN_SIZE – $MAX_SIZE", color = Muted)
                                 }
                             }

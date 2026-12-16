@@ -56,7 +56,7 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
         if (saving) return
         job?.cancel()
         ws.panel = null
-        ws.active.focus++
+        ws.refocus()
     }
     fun open(row: ResultRow) {
         if (saving) return
@@ -167,12 +167,12 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
                         results?.rows?.getOrNull(index)?.let(::open) ?: runSearch()
                     })
                     if (!quick) {
-                        ButtonText("Aa",exact) { exact = !exact }
-                        ButtonText("全词",word) { word = !word }
-                        ButtonText(".*",regex) { regex = !regex }
+                        IconButton("case-sensitive","区分大小写",exact) { exact = !exact }
+                        IconButton("whole-word","全词匹配",word) { word = !word }
+                        IconButton("regex","正则表达式",regex) { regex = !regex }
                     }
                     ButtonText(".gitignore",ignore) { ignore = !ignore }
-                    ButtonText("刷新") { revision++ }
+                    IconButton("refresh-cw", "刷新") { revision++ }
                 }
                 if (!quick) Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Label("包含")
@@ -219,7 +219,7 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label(if (saving) "正在写入磁盘…" else status,Modifier.weight(1f),Muted)
                 if (job != null) ButtonText("停止") { job?.cancel(); job = null; status = "已停止" }
-                ButtonText("关闭",onClick = ::close)
+                IconButton("x", "关闭", onClick = ::close)
             }
         }
     }

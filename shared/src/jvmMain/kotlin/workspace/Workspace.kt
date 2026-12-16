@@ -16,10 +16,30 @@ internal class Workspace(
     val scope: CoroutineScope, initial: Loaded, val newWindow: () -> Unit, private val exit: () -> Unit
 ) {
     private fun editor(data: Loaded) = Editor(scope, data, this)
-    val tabs = mutableStateListOf(editor(initial))
-    var active by mutableStateOf(tabs.first())
+    val tabs = mutableStateListOf<Editor>().apply {
+        if (initial.file.path != null) add(editor(initial))
+    }
+    var active by mutableStateOf(tabs.firstOrNull())
         private set
+    private var emptyPrompt by mutableStateOf<Prompt?>(initial.error?.let(Prompt::Message))
+    var prompt: Prompt?
+        get() = active?.prompt ?: emptyPrompt
+        set(value) {
+            val tab = active
+            if (tab == null) emptyPrompt = value else tab.prompt = value
+        }
+
+    fun dismiss() {
+        emptyPrompt = null
+        active?.dismiss()
+    }
+
+    fun chooseFile() { prompt = Prompt.Choose(false) { open(it) } }
+    fun settings() { prompt = Prompt.Settings }
+    fun refocus() { active?.let { it.focus++ } }
     private val closed = ArrayDeque<Path>()
+    var canReopen by mutableStateOf(false)
+        private set
     var root by mutableStateOf<Path?>(null)
         private set
     var sidebar by mutableStateOf(false)
@@ -28,7 +48,7 @@ internal class Workspace(
     var changing by mutableStateOf(false)
     val tree by lazy { FileTree(this) }
     private var opening: Job? = null
-    val blocked get() = changing || active.busy || active.prompt != null || panel != null
+    val blocked get() = changing || active?.busy == true || prompt != null || panel != null
 
     fun activate(tab: Editor) {
         if (blocked || tab !in tabs) return
@@ -57,7 +77,7 @@ internal class Workspace(
                 val existing = tabs.firstOrNull { it.path == path }
                 val loaded = if (existing == null) withContext(Dispatchers.IO) { loadDocument(path) } else null
                 if (blocked || existing != null && existing !in tabs) return@launch
-                val placeholder = active.takeIf {
+                val placeholder = active?.takeIf {
                     tabs.size == 1 && it.path == null && !it.pinned && !it.dirty && it.doc.file.size == 0L &&
                         !it.doc.loadingEdit && !it.doc.hasPendingCommands
                 }
@@ -78,18 +98,21 @@ internal class Workspace(
     }
 
     fun message(text: String) {
-        if (active.prompt == null) active.prompt = Prompt.Message(text)
+        if (prompt == null) prompt = Prompt.Message(text)
     }
 
-    fun reopen() { closed.removeLastOrNull()?.let { open(it) } }
+    fun reopen() {
+        closed.removeLastOrNull()?.let { open(it) }
+        canReopen = closed.isNotEmpty()
+    }
 
     fun closeWindow() {
-        if (active.prompt != null) { active.dismiss(); return }
+        if (prompt != null) { dismiss(); return }
         closeTabs(tabs.toList(), true)
     }
 
     fun closeTabs(items: List<Editor>, window: Boolean = false) {
-        if (blocked || items.isEmpty()) return
+        if (blocked || !window && items.isEmpty()) return
         opening?.cancel()
         val previous = active
         val pending = ArrayDeque(items)
@@ -108,21 +131,25 @@ internal class Workspace(
                 changing = true
                 scope.launch {
                     try { storeSession() }
-                    catch (e: Exception) { active.status = e.message ?: "会话保存失败" }
+                    catch (e: Exception) { active?.status = e.message ?: "会话保存失败" }
                     finally { exit() }
                 }
                 return
             }
-            val index = tabs.indexOf(active)
+            val index = previous?.let { tabs.indexOf(it) } ?: 0
             for (tab in items) {
                 tab.path?.let { closed.addLast(it) }
                 if (closed.size > 30) closed.removeFirst()
                 tabs.remove(tab)
                 tab.dispose()
             }
-            if (tabs.isEmpty()) tabs.add(editor(loadDocument(null)))
-            active = if (previous in tabs) previous else tabs[index.coerceIn(tabs.indices)]
-            active.focus++
+            canReopen = closed.isNotEmpty()
+            active = when {
+                tabs.isEmpty() -> null
+                previous != null && previous in tabs -> previous
+                else -> tabs[index.coerceIn(tabs.indices)]
+            }
+            refocus()
         }
         advance()
     }
@@ -130,7 +157,7 @@ internal class Workspace(
     fun chooseFolder() = chooseFolder(null)
 
     private fun chooseFolder(after: Panel?) {
-        active.prompt = Prompt.Choose(false, folder = true) { folder ->
+        prompt = Prompt.Choose(false, folder = true) { folder ->
             scope.launch {
                 try {
                     useFolder(withContext(Dispatchers.IO) { folder.toRealPath() })
@@ -158,14 +185,15 @@ internal class Workspace(
         if (!event.isCtrlPressed || event.isAltPressed) return false
         val shift = event.isShiftPressed
         when (event.key) {
-            Key.Tab -> activate(tabs[(tabs.indexOf(active) + if (shift) -1 else 1).mod(tabs.size)])
+            Key.Tab -> active?.let { activate(tabs[(tabs.indexOf(it) + if (shift) -1 else 1).mod(tabs.size)]) }
             Key.B -> sidebar = !sidebar
             Key.P -> show(Panel.Quick)
             Key.F -> if (shift) show(Panel.Search) else return false
             Key.H -> if (shift) show(Panel.Replace) else return false
-            Key.O -> if (shift) chooseFolder() else return false
+            Key.O -> if (shift) chooseFolder() else chooseFile()
+            Key.Comma -> settings()
             Key.N -> if (shift) newWindow() else newTab()
-            Key.W -> if (shift) closeWindow() else active.close()
+            Key.W -> if (shift) closeWindow() else active?.close()
             Key.T -> if (shift) reopen() else return false
             else -> return false
         }

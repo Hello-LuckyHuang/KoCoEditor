@@ -17,7 +17,7 @@ internal suspend fun Workspace.storeSession() {
     val data = Properties()
     data["root"] = dir.toString()
     data["width"] = width.toString()
-    data["active"] = active.path?.toString().orEmpty()
+    data["active"] = active?.path?.toString().orEmpty()
     val files = tabs.filter { it.path != null }
     data["count"] = files.size.toString()
     files.forEachIndexed { i, tab ->
@@ -52,7 +52,7 @@ internal fun Workspace.restoreSession() {
             width = data.getProperty("width").toFloat().coerceIn(205f,480f)
             data.stringPropertyNames().filter { it.startsWith("dir") }.map { Path.of(data.getProperty(it)).normalize() }
                 .filter { it != folder && it.startsWith(folder) }.sortedBy { it.nameCount }.forEach { tree.toggle(it) }
-            val blank = active.takeIf { it.path == null && !it.dirty && it.doc.file.size == 0L }
+            val blank = active?.takeIf { it.path == null && !it.dirty && it.doc.file.size == 0L }
             repeat(data.getProperty("count").toInt()) { i ->
                 val path = Path.of(data.getProperty("file$i"))
                 if (tabs.none { it.path == path }) {
@@ -75,7 +75,7 @@ internal fun Workspace.restoreSession() {
             }
             changing = false
             if (blank != null && tabs.size > 1) { tabs.remove(blank); blank.dispose() }
-            activate(tabs.firstOrNull { it.path?.toString() == data.getProperty("active") } ?: tabs.first())
+            (tabs.firstOrNull { it.path?.toString() == data.getProperty("active") } ?: tabs.firstOrNull())?.let(::activate)
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { message(e.message ?: "无法恢复工作区") }
         finally { changing = false }

@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
 import com.helloluckyhuang.mytextediter.app.Loaded
+import com.helloluckyhuang.mytextediter.app.NAME
 import com.helloluckyhuang.mytextediter.app.StartupTrace
 import com.helloluckyhuang.mytextediter.app.loadDocument
 import com.helloluckyhuang.mytextediter.settings.Appearance
@@ -35,12 +36,12 @@ fun launchEditor(args: Array<String>) {
             Window(
                 onCloseRequest = workspace::closeWindow,
                 state = rememberWindowState(width = 1060.dp, height = 720.dp, position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center)),
-                title = workspace.active.title, icon = AppIcon
+                title = workspace.active?.title ?: NAME, icon = AppIcon
             ) {
                 EditorWindow(workspace, tab.trace)
                 if (tab.trace != null) LaunchedEffect(tab.trace) {
                     tab.trace.finish()
-                    if (System.getenv("MTE_BENCH_EXIT") == "1" && !workspace.active.dirty) windows.remove(tab)
+                    if (System.getenv("MTE_BENCH_EXIT") == "1" && workspace.active?.dirty != true) windows.remove(tab)
                 }
             }
         }

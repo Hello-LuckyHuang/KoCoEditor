@@ -1,5 +1,6 @@
 package com.helloluckyhuang.mytextediter.ui
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.interaction.*
@@ -19,7 +20,6 @@ import com.helloluckyhuang.mytextediter.app.*
 import com.helloluckyhuang.mytextediter.ui.components.*
 import com.helloluckyhuang.mytextediter.workspace.*
 import kotlinx.coroutines.launch
-import java.nio.file.Path
 import kotlin.math.abs
 
 internal val Chrome = Color(0xFFEEF0F3)
@@ -28,41 +28,36 @@ internal val Selected = Color(0xFFDCEAEF)
 internal val Muted = Color(0xFF617080)
 
 @Composable
-internal fun FileIcon(path: Path?, folder: Boolean = false, open: Boolean = false) {
-    val ext = path?.fileName?.toString()?.substringAfterLast('.', "")?.lowercase()
-    val tint = when (ext) {
-        "kt", "kts" -> Color(0xFF8854C8)
-        "py", "ts", "md" -> Color(0xFF3479B9)
-        "java", "html", "xml" -> Color(0xFFCD663B)
-        "js", "json", "yaml" -> Color(0xFFC3932E)
-        else -> Muted
-    }
-    Canvas(Modifier.size(16.dp)) {
-        val u = size.width / 16
-        fun bar(c: Color, x: Int, y: Int, w: Int, h: Int) =
-            drawRoundRect(c, Offset(x*u,y*u), Size(w*u,h*u), CornerRadius(u,u))
-        if (folder) {
-            bar(Muted,1,2,6,5)
-            bar(Muted,1,4,14,10)
-            if (open) bar(Color(0xFF95ACBA),1,6,14,8)
-        } else {
-            bar(tint,3,1,10,14)
-            bar(Color.White,4,2,8,12)
-            for (i in 0..2) bar(tint,5,5+3*i,if (i == 2) 4 else 6,1)
+internal fun EmptyWorkspace(ws: Workspace, trace: StartupTrace?) {
+    Box(Modifier.fillMaxSize().drawWithContent { drawContent(); trace?.painted(false) },
+        contentAlignment = Alignment.Center) {
+        Column(Modifier.widthIn(max = 312.dp).verticalScroll(rememberScrollState()).padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon("files", Color(0xFFABBBC9), Modifier.size(40.dp))
+            Spacer(Modifier.height(10.dp))
+            Label("MyTextEditer", color = Muted, bold = true)
+            Spacer(Modifier.height(13.dp))
+            StartAction("file-plus-2", "新建文件", "Ctrl+N", ws::newTab)
+            StartAction("file", "打开文件", "Ctrl+O", ws::chooseFile)
+            StartAction("folder-open", "打开文件夹", "Ctrl+Shift+O", ws::chooseFolder)
+            if (ws.canReopen) StartAction("history", "恢复关闭的文件", "Ctrl+Shift+T", ws::reopen)
+            StartAction("folder-clock", "恢复上次工作区", "") { ws.restoreSession() }
         }
     }
 }
 
 @Composable
-internal fun FolderRail(ws: Workspace) {
+private fun StartAction(icon: String, title: String, shortcut: String, run: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val hover by interaction.collectIsHoveredAsState()
-    Box(Modifier.width(37.dp).fillMaxHeight().padding(top = 4.dp), contentAlignment = Alignment.TopCenter) {
-        Box(Modifier.size(29.dp).clip(RoundedCornerShape(5.dp))
-            .background(if (ws.sidebar) Color(0xFFCFDFE7) else if (hover) Color.White else Color.Transparent)
-            .hoverable(interaction).clickable { ws.sidebar = !ws.sidebar }, contentAlignment = Alignment.Center) {
-            FileIcon(null, true, ws.sidebar)
-        }
+    val focused by interaction.collectIsFocusedAsState()
+    Row(Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(5.dp))
+        .background(if (hover || focused) Selected else Color.Transparent)
+        .clickable(interaction, indication = null, onClick = run).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(icon, Accent)
+        Label(title, Modifier.weight(1f), Accent)
+        Label(shortcut, color = Muted)
     }
 }
 
@@ -74,7 +69,7 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
     val tabs = ws.tabs
     var menu by remember { mutableStateOf<Editor?>(null) }
     LaunchedEffect(active, tabs.size) {
-        val i = tabs.indexOf(active)
+        val i = active?.let { tabs.indexOf(it) } ?: -1
         val info = list.layoutInfo
         if (i >= 0 && info.visibleItemsInfo.none { it.index == i && it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset })
             list.scrollToItem(i)
@@ -113,7 +108,8 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                         "  " + (depth?.let { parent.subpath(parent.nameCount - it, parent.nameCount) } ?: parent)
                     }
                 } else ""
-                Row(Modifier.fillMaxHeight().widthIn(min = 106.dp, max = 234.dp)
+                Row(Modifier.animateItem(fadeInSpec = tween(135), placementSpec = tween(165), fadeOutSpec = tween(115))
+                    .fillMaxHeight().widthIn(min = 106.dp, max = 234.dp)
                     .background(if (selected) Color.White else if (hover) Chrome else Color.Transparent)
                     .hoverable(interaction).drawWithContent {
                         drawContent()
@@ -144,13 +140,13 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                     .padding(start = 10.dp, end = 5.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FileIcon(path)
-                    Label((if (tab.pinned) "◆ " else "") + name + suffix, Modifier.weight(1f, fill = false),
+                    if (tab.pinned) Icon("pin", Accent, Modifier.size(13.dp))
+                    Label(name + suffix, Modifier.weight(1f, fill = false),
                         if (selected) InkColor else Muted, selected)
-                    Box(Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)).clickable { tab.close() },
-                        contentAlignment = Alignment.Center) {
-                        Label(if (tab.dirty && !hover) "●" else "×", color = if (tab.dirty) Accent else Muted)
-                    }
-                    if (menu === tab) {
+                    if (tab.dirty && !hover) {
+                        Icon("circle", Accent, Modifier.size(20.dp).clickable { tab.close() }.padding(5.dp))
+                    } else IconButton("x", "关闭标签", compact = true, onClick = tab::close)
+                    if (menu === tab && tab in tabs) {
                         val i = tabs.indexOf(tab)
                         fun close(group: List<Editor>) = ws.closeTabs(group.filterNot { it.pinned })
                         CommandPopup(IntOffset(0, with(LocalDensity.current) { 32.dp.roundToPx() }), listOf(
@@ -166,6 +162,7 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                 }
             }
         }
-        ButtonText("+") { ws.newTab() }
+        IconButton("plus", "新建标签  Ctrl+N", onClick = ws::newTab)
+        Spacer(Modifier.width(5.dp))
     }
 }

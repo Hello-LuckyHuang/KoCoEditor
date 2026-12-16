@@ -1,5 +1,7 @@
 package com.helloluckyhuang.mytextediter.ui.explorer
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.interaction.*
@@ -30,7 +32,7 @@ import kotlin.io.path.name
 
 @Suppress("DEPRECATION")
 @Composable
-internal fun RowScope.Explorer(ws: Workspace) {
+internal fun Explorer(ws: Workspace) {
     val density = androidx.compose.ui.platform.LocalDensity.current.density
     val tree = ws.tree
     val base = ws.root
@@ -43,7 +45,7 @@ internal fun RowScope.Explorer(ws: Workspace) {
     var drop by remember { mutableStateOf<Path?>(null) }
     var prefix by remember { mutableStateOf("") }
     var last by remember { mutableLongStateOf(0L) }
-    val path = ws.active.path
+    val path = ws.active?.path
     LaunchedEffect(path, base) { if (path != null) tree.reveal(path) }
     LaunchedEffect(tree.rows, path) {
         val i = tree.rows.indexOfFirst { it.path == path }
@@ -79,7 +81,7 @@ internal fun RowScope.Explorer(ws: Workspace) {
             Key.F2 -> if (tree.selected.size == 1) tree.operation = Operation.Rename
             Key.F5 -> tree.refresh()
             Key.Delete -> if (tree.selected.isNotEmpty()) tree.operation = Operation.Trash
-            Key.Escape -> ws.active.focus++
+            Key.Escape -> ws.refocus()
             else -> {
                 val c = event.utf16CodePoint.toChar()
                 if (!c.isLetterOrDigit() && c !in "._-") return false
@@ -95,11 +97,12 @@ internal fun RowScope.Explorer(ws: Workspace) {
         Row(Modifier.fillMaxWidth().height(36.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Label("项目", Modifier.weight(1f), bold = true)
             if (base != null) {
-                ButtonText("+") { tree.operation = Operation.File }
-                ButtonText("↻") { tree.refresh() }
-                ButtonText("⊟") { tree.collapse(base) }
+                IconButton("file-plus-2", "新建文件") { tree.operation = Operation.File }
+                IconButton("folder-plus", "新建文件夹") { tree.operation = Operation.Folder }
+                IconButton("refresh-cw", "刷新  F5") { tree.refresh() }
+                IconButton("chevrons-down-up", "全部折叠") { tree.collapse(base) }
             }
-            ButtonText("−") { ws.sidebar = false }
+            IconButton("minus", "收起侧栏  Alt+1") { ws.sidebar = false }
         }
         if (base == null) {
             Box(Modifier.fillMaxWidth().padding(top = 20.dp), contentAlignment = Alignment.Center) {
@@ -113,7 +116,7 @@ internal fun RowScope.Explorer(ws: Workspace) {
                 .padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 FileIcon(base, true, true)
                 Label(base.name.ifBlank { base.toString() }, Modifier.weight(1f).padding(start = 6.dp), bold = true)
-                ButtonText("···") { tree.selected = emptySet(); menu = IntOffset.Zero }
+                IconButton("ellipsis", "项目操作") { tree.selected = emptySet(); menu = IntOffset.Zero }
             }
             if (tree.error.isNotEmpty()) Label(tree.error, Modifier.clickable { tree.error = "" }, Color(0xFFA43C36))
             Box(Modifier.fillMaxWidth().weight(1f).focusRequester(focus).onPreviewKeyEvent(::keyboard).focusable()
@@ -148,7 +151,8 @@ internal fun RowScope.Explorer(ws: Workspace) {
                             hover -> Chrome
                             else -> Color.Transparent
                         }
-                        Row(Modifier.padding(horizontal = 4.dp).fillMaxWidth().height(25.dp)
+                        Row(Modifier.animateItem(fadeInSpec = tween(140), placementSpec = tween(160), fadeOutSpec = tween(100))
+                            .padding(horizontal = 4.dp).fillMaxWidth().height(25.dp)
                             .clip(RoundedCornerShape(4.dp)).background(bg).hoverable(interaction)
                             .pointerInput(p) {
                                 var clicked = 0L
@@ -186,7 +190,10 @@ internal fun RowScope.Explorer(ws: Workspace) {
                                 }
                             }.padding(start = (6 + node.depth * 15).dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Label(if (!node.directory) "" else if (expanded) "⌄" else "›", Modifier.width(14.dp), Muted)
+                            if (node.directory) {
+                                val angle by animateFloatAsState(if (expanded) 90f else 0f, tween(140))
+                                Icon("chevron-right", Muted, Modifier.size(15.dp).rotate(angle))
+                            } else Spacer(Modifier.width(15.dp))
                             FileIcon(p, node.directory, expanded)
                             if (tree.operation == Operation.Rename && tree.selected.singleOrNull() == p) {
                                 val input = rememberTextFieldState(p.name, TextRange(0, if (node.directory) p.name.length
@@ -269,6 +276,7 @@ internal fun RowScope.Explorer(ws: Workspace) {
             }
         }
     }
-    Box(Modifier.width(6.dp).fillMaxHeight().pointerHoverIcon(PointerIcon.Hand)
+    val resizeCursor = remember { PointerIcon(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.E_RESIZE_CURSOR)) }
+    Box(Modifier.width(7.dp).fillMaxHeight().pointerHoverIcon(resizeCursor)
         .draggable(rememberDraggableState { delta -> ws.width = (ws.width + delta / density).coerceIn(205f, 480f) }, Orientation.Horizontal))
 }

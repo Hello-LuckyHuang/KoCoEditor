@@ -1,5 +1,7 @@
 package com.helloluckyhuang.mytextediter.ui
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -8,6 +10,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
@@ -68,7 +71,7 @@ internal fun CommandPopup(offset: IntOffset, commands: List<Command>, dismiss: (
                 else -> false
             }
         }) {
-        Column(Modifier.width(248.dp).heightIn(max = 520.dp).background(Color.White).border(1.dp, Line).verticalScroll(rememberScrollState()).padding(4.dp)) {
+        Column(Modifier.width(280.dp).heightIn(max = 520.dp).background(Color.White).border(1.dp, Line).verticalScroll(rememberScrollState()).padding(4.dp)) {
             commands.forEachIndexed { i, cmd ->
                 val source = remember { MutableInteractionSource() }
                 val hover by source.collectIsHoveredAsState()
@@ -76,6 +79,7 @@ internal fun CommandPopup(offset: IntOffset, commands: List<Command>, dismiss: (
                     .background(if (hover || selected == i) Color(0xFFDCEEF9) else Color.Transparent)
                     .hoverable(source).clickable(source, indication = null) { apply(cmd) }.padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(23.dp)) { commandIcon(cmd.name)?.let { Icon(it) } }
                     Label(cmd.name, Modifier.weight(1f))
                     Label(cmd.key, color = Color(0xFF607583))
                 }
@@ -100,41 +104,55 @@ internal fun CompletionPopup(client: CodeSupport, offset: IntOffset) {
 }
 
 @Composable
-private fun Menus(e: Editor) {
+private fun Menus(ws: Workspace, trace: StartupTrace?) {
+    val e = ws.active
     var open by remember { mutableStateOf("") }
     val offset = with(androidx.compose.ui.platform.LocalDensity.current) { 27.dp.roundToPx() }
-    Row(Modifier.fillMaxWidth().background(Chrome).padding(start = 3.dp)) {
-        for (name in listOf("文件", "工作区", "编辑", "选择", "行", "转换", "查看", "代码")) Box {
-            ButtonText(name, open == name) { if (!e.busy) open = name }
+    val names = if (e == null) listOf("文件", "工作区", "查看")
+        else listOf("文件", "工作区", "编辑", "选择", "行", "转换", "查看", "代码")
+    Row(Modifier.fillMaxWidth().background(Chrome).padding(start = 6.dp, top = 3.dp)
+        .drawWithContent { drawContent(); if (e == null) trace?.painted(true) },
+        verticalAlignment = Alignment.CenterVertically) {
+        IconButton(if (ws.sidebar) "panel-left-close" else "panel-left-open",
+            if (ws.sidebar) "收起项目侧栏  Alt+1" else "打开项目侧栏  Alt+1", ws.sidebar) { ws.sidebar = !ws.sidebar }
+        Box(Modifier.padding(horizontal = 5.dp).width(1.dp).height(15.dp).background(Line))
+        for (name in names) Box {
+            ButtonText(name, open == name) { if (!ws.blocked) open = name }
             if (open == name) {
-                val entries = remember(name, e.doc) { menuCommands(e, name) }
-                CommandPopup(IntOffset(0, offset), entries) { open = ""; e.focus++ }
+                val entries = remember(name, e?.doc) { menuCommands(ws, name) }
+                CommandPopup(IntOffset(0, offset), entries) { open = ""; ws.refocus() }
             }
         }
     }
 }
 
-private fun menuCommands(e: Editor, name: String): List<Command> = when (name) {
-    "文件" -> listOf(
-        Command("新建标签", "Ctrl+N") { e.action(Action.New) },
-        Command("新建窗口", "Ctrl+Shift+N", e.workspace.newWindow),
-        Command("打开文件夹…", "Ctrl+Shift+O", e.workspace::chooseFolder),
-        Command("打开…", "Ctrl+O") { e.action(Action.Open) },
-        Command("保存", "Ctrl+S") { e.save() },
-        Command("另存为…", "Ctrl+Shift+S") { e.save(true) },
-        Command("重新打开关闭的标签", "Ctrl+Shift+T", e.workspace::reopen),
-        Command("关闭标签", "Ctrl+W", e::close),
-        Command("关闭窗口", "Ctrl+Shift+W", e.workspace::closeWindow)
-    )
+private fun menuCommands(ws: Workspace, name: String): List<Command> = when (name) {
+    "文件" -> buildList {
+        add(Command("新建标签", "Ctrl+N", ws::newTab))
+        add(Command("新建窗口", "Ctrl+Shift+N", ws.newWindow))
+        add(Command("打开文件夹…", "Ctrl+Shift+O", ws::chooseFolder))
+        add(Command("打开…", "Ctrl+O", ws::chooseFile))
+        ws.active?.let { e ->
+            add(Command("保存", "Ctrl+S") { e.save() })
+            add(Command("另存为…", "Ctrl+Shift+S") { e.save(true) })
+            add(Command("关闭标签", "Ctrl+W", e::close))
+        }
+        add(Command("重新打开关闭的标签", "Ctrl+Shift+T", ws::reopen))
+        add(Command("关闭窗口", "Ctrl+Shift+W", ws::closeWindow))
+    }
     "工作区" -> listOf(
-        Command("项目侧栏", "Alt+1") { e.workspace.sidebar = !e.workspace.sidebar },
-        Command("打开文件夹…", "Ctrl+Shift+O", e.workspace::chooseFolder),
-        Command("快速打开文件…", "Ctrl+P") { e.workspace.show(Panel.Quick) },
-        Command("在文件中查找…", "Ctrl+Shift+F") { e.workspace.show(Panel.Search) },
-        Command("在文件中替换…", "Ctrl+Shift+H") { e.workspace.show(Panel.Replace) },
-        Command("恢复上次工作区") { e.workspace.restoreSession() },
-        Command("关闭文件夹") { e.workspace.useFolder(null) }
+        Command("项目侧栏", "Alt+1") { ws.sidebar = !ws.sidebar },
+        Command("打开文件夹…", "Ctrl+Shift+O", ws::chooseFolder),
+        Command("快速打开文件…", "Ctrl+P") { ws.show(Panel.Quick) },
+        Command("在文件中查找…", "Ctrl+Shift+F") { ws.show(Panel.Search) },
+        Command("在文件中替换…", "Ctrl+Shift+H") { ws.show(Panel.Replace) },
+        Command("恢复上次工作区") { ws.restoreSession() },
+        Command("关闭文件夹") { ws.useFolder(null) }
     )
+    else -> ws.active?.let { documentCommands(it, name) } ?: listOf(Command("设置…", "Ctrl+,", ws::settings))
+}
+
+private fun documentCommands(e: Editor, name: String): List<Command> = when (name) {
     "编辑" -> editCommands(e)
     "选择" -> listOf(
         Command("向上添加光标", "Ctrl+Alt+↑") { e.doc.addVertical(-1) },
@@ -198,14 +216,15 @@ private fun SearchBar(e: Editor) {
             Label(if (e.jumping) "行号" else "查找")
             Field(input, Modifier.width(218.dp).focusRequester(focus), submit = e::find)
             if (!e.jumping) {
-                ButtonText("Aa", e.matchCase) { e.toggleSearchOption(Key.C) }
-                ButtonText("全词", e.wholeWord) { e.toggleSearchOption(Key.W) }
-                ButtonText(".*", e.regex) { e.toggleSearchOption(Key.R) }
-                ButtonText("上一处") { e.find(true) }
+                IconButton("case-sensitive", "区分大小写", e.matchCase) { e.toggleSearchOption(Key.C) }
+                IconButton("whole-word", "全词匹配", e.wholeWord) { e.toggleSearchOption(Key.W) }
+                IconButton("regex", "正则表达式", e.regex) { e.toggleSearchOption(Key.R) }
+                IconButton("arrow-left", "上一处  Shift+F3") { e.find(true) }
             }
-            ButtonText(if (e.jumping) "转到" else "下一处", onClick = e::find)
+            if (e.jumping) ButtonText("转到", onClick = e::find)
+            else IconButton("arrow-right", "下一处  F3", onClick = e::find)
             if (!e.jumping) ButtonText("全选") { e.selectMatches() }
-            ButtonText("关闭  Esc", onClick = e::hideSearch)
+            IconButton("x", "关闭  Esc", onClick = e::hideSearch)
         }
         if (e.replacing && !e.jumping) Row(Modifier.horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -256,17 +275,25 @@ internal fun EditorWindow(ws: Workspace, trace: StartupTrace?) {
         withFrameNanos {}
         ws.monitor()
     }
-    Column(Modifier.fillMaxSize().background(Chrome).onPreviewKeyEvent(ws::key).onKeyEvent { editor.key(it, false) }) {
-        Menus(editor)
-        Row(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp, end = 6.dp)) {
-            FolderRail(ws)
-            if (ws.sidebar) Explorer(ws)
+    Column(Modifier.fillMaxSize().background(Chrome).onPreviewKeyEvent(ws::key).onKeyEvent { editor?.key(it, false) == true }) {
+        Menus(ws, trace)
+        Row(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp, start = 6.dp, end = 6.dp, bottom = 2.dp)) {
+            AnimatedVisibility(ws.sidebar,
+                enter = expandHorizontally(tween(165), expandFrom = Alignment.Start) + fadeIn(tween(110)),
+                exit = shrinkHorizontally(tween(145), shrinkTowards = Alignment.Start) + fadeOut(tween(115))) {
+                Row { Explorer(ws) }
+            }
             Column(Modifier.weight(1f).fillMaxHeight().clip(Island).background(Color.White)) {
-                TabStrip(ws, trace)
-                key(editor) { EditorContent(editor, trace) }
+                AnimatedVisibility(editor != null,
+                    enter = expandVertically(tween(140), expandFrom = Alignment.Top) + fadeIn(tween(120)),
+                    exit = shrinkVertically(tween(140), shrinkTowards = Alignment.Top) + fadeOut(tween(100))) {
+                    TabStrip(ws, trace)
+                }
+                if (editor == null) EmptyWorkspace(ws, trace)
+                else key(editor) { EditorContent(editor, trace) }
             }
         }
-        Status(editor)
+        if (editor != null) Status(editor) else Spacer(Modifier.height(4.dp))
     }
     if (ws.changing && ws.panel == null) {
         DialogWindow(onCloseRequest = {}, title = "工作区", resizable = false,
@@ -276,7 +303,7 @@ internal fun EditorWindow(ws: Workspace, trace: StartupTrace?) {
             }
         }
     }
-    editor.prompt?.let { EditorDialog(editor, it) }
+    ws.prompt?.let { EditorDialog(ws, it) }
     ws.panel?.let { WorkspacePanel(ws, it) }
 }
 
@@ -294,7 +321,7 @@ private fun ColumnScope.EditorContent(editor: Editor, trace: StartupTrace?) {
         Row(Modifier.fillMaxWidth().background(Paper).padding(start = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Label("语言服务", Modifier.weight(1f), Accent, true)
-            ButtonText("关闭  Esc") { editor.help = null; editor.focus++ }
+            IconButton("x", "关闭  Esc") { editor.help = null; editor.focus++ }
         }
         androidx.compose.foundation.text.selection.SelectionContainer {
             BasicText(message, Modifier.fillMaxWidth().heightIn(max = 128.dp).verticalScroll(rememberScrollState()).padding(12.dp),

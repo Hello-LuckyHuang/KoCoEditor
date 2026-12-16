@@ -13,7 +13,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.*
-import com.helloluckyhuang.mytextediter.app.Editor
+import com.helloluckyhuang.mytextediter.workspace.Workspace
 import com.helloluckyhuang.mytextediter.app.Prompt
 import com.helloluckyhuang.mytextediter.language.Syntax
 import com.helloluckyhuang.mytextediter.language.lsp.LanguageServers
@@ -29,10 +29,11 @@ import kotlinx.coroutines.*
 import java.nio.file.*
 
 @Composable
-internal fun EditorDialog(editor: Editor, prompt: Prompt) {
+internal fun EditorDialog(ws: Workspace, prompt: Prompt) {
+    val editor = ws.active
     val title = when (prompt) {
         Prompt.Settings -> {
-            SettingsWindow(editor)
+            SettingsWindow(ws)
             return
         }
         is Prompt.Choose -> if (prompt.folder) "打开文件夹" else if (prompt.save) "另存为" else "打开文件"
@@ -44,13 +45,13 @@ internal fun EditorDialog(editor: Editor, prompt: Prompt) {
     val config = prompt is Prompt.Configure
     val state = rememberDialogState(width = if (choose) 760.dp else if (config) 600.dp else 435.dp,
         height = if (choose) 508.dp else if (config) 395.dp else 200.dp)
-    DialogWindow(onCloseRequest = editor::dismiss, title = title, state = state, resizable = choose || config,
+    DialogWindow(onCloseRequest = ws::dismiss, title = title, state = state, resizable = choose || config,
         onPreviewKeyEvent = {
-            if (it.key == Key.Escape && it.type == KeyEventType.KeyDown) { editor.dismiss(); true } else false
+            if (it.key == Key.Escape && it.type == KeyEventType.KeyDown) { ws.dismiss(); true } else false
         }) {
         Column(Modifier.fillMaxSize().background(Paper).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             when (prompt) {
-                is Prompt.Choose -> FilesPanel(editor, prompt)
+                is Prompt.Choose -> FilesPanel(ws, prompt)
                 is Prompt.Configure -> {
                     val value = rememberTextFieldState(prompt.initial)
                     var error by remember { mutableStateOf("") }
@@ -63,24 +64,24 @@ internal fun EditorDialog(editor: Editor, prompt: Prompt) {
                     Label(error.ifEmpty { if (prompt.server) LanguageServers.config.toString() else "仅应用于当前窗口" },
                         color = if (error.isEmpty()) InkColor else Syntax.ERROR)
                     Actions {
-                        ButtonText("取消", onClick = editor::dismiss)
+                        ButtonText("取消", onClick = ws::dismiss)
                         ButtonText("确定", primary = true) {
-                            try { editor.applyConfig(prompt.server, value.text.toString()) }
+                            try { editor?.applyConfig(prompt.server, value.text.toString()) }
                             catch (e: Exception) { error = e.message ?: "无法保存设置" }
                         }
                     }
                 }
                 else -> {
                     androidx.compose.foundation.text.BasicText(if (prompt is Prompt.Message) prompt.text else
-                        "是否保存对“${editor.path?.fileName ?: "未命名"}”的修改？",
+                        "是否保存对“${editor?.path?.fileName ?: "未命名"}”的修改？",
                         Modifier.weight(1f).verticalScroll(rememberScrollState()),
                         style = androidx.compose.ui.text.TextStyle(color = InkColor, fontSize = 14.sp))
                     Actions {
                         if (prompt is Prompt.Confirm) {
-                            ButtonText("不保存") { editor.dismiss(); prompt.next() }
-                            ButtonText("取消", onClick = editor::dismiss)
-                            ButtonText("保存", primary = true) { editor.dismiss(); editor.save(after = prompt.next) }
-                        } else ButtonText("确定", primary = true, onClick = editor::dismiss)
+                            ButtonText("不保存") { ws.dismiss(); prompt.next() }
+                            ButtonText("取消", onClick = ws::dismiss)
+                            ButtonText("保存", primary = true) { ws.dismiss(); editor?.save(after = prompt.next) }
+                        } else ButtonText("确定", primary = true, onClick = ws::dismiss)
                     }
                 }
             }
@@ -96,11 +97,12 @@ private fun Actions(content: @Composable RowScope.() -> Unit) {
 private data class Entry(val path: Path, val folder: Boolean, val length: Long)
 
 @Composable
-private fun ColumnScope.FilesPanel(editor: Editor, prompt: Prompt.Choose) {
+private fun ColumnScope.FilesPanel(ws: Workspace, prompt: Prompt.Choose) {
+    val editor = ws.active
     val home = remember { Path.of(System.getProperty("user.home")) }
-    var dir by remember { mutableStateOf(editor.path?.parent ?: home) }
+    var dir by remember { mutableStateOf(editor?.path?.parent ?: ws.root ?: home) }
     val address = rememberTextFieldState(dir.toString())
-    val name = rememberTextFieldState(if (prompt.save) editor.path?.fileName?.toString() ?: "未命名.txt" else "")
+    val name = rememberTextFieldState(if (prompt.save) editor?.path?.fileName?.toString() ?: "未命名.txt" else "")
     var entries by remember { mutableStateOf(emptyList<Entry>()) }
     var error by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf<Path?>(null) }
@@ -122,7 +124,7 @@ private fun ColumnScope.FilesPanel(editor: Editor, prompt: Prompt.Choose) {
                 val path = dir.resolve(value).normalize()
                 val (folder, exists) = withContext(Dispatchers.IO) { Files.isDirectory(path) to Files.exists(path) }
                 when {
-                    folder && acceptDir -> { editor.dismiss(); prompt.accept(path) }
+                    folder && acceptDir -> { ws.dismiss(); prompt.accept(path) }
                     folder -> go(path)
                     prompt.folder -> error = "请选择文件夹"
                     !prompt.save && !exists -> error = "文件不存在"
@@ -130,7 +132,7 @@ private fun ColumnScope.FilesPanel(editor: Editor, prompt: Prompt.Choose) {
                         confirmation = path
                         error = "文件已存在，再次确认将覆盖此文件"
                     }
-                    else -> { editor.dismiss(); prompt.accept(path) }
+                    else -> { ws.dismiss(); prompt.accept(path) }
                 }
             } catch (e: Exception) { error = e.message ?: "路径无效" }
             finally { checking = false }
@@ -196,7 +198,7 @@ private fun ColumnScope.FilesPanel(editor: Editor, prompt: Prompt.Choose) {
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Label(error, Modifier.weight(1f), Syntax.ERROR)
-        ButtonText("取消", onClick = editor::dismiss)
+        ButtonText("取消", onClick = ws::dismiss)
         if (prompt.folder) ButtonText("打开此文件夹", primary = true) { choose(address.text.toString(), true) }
         else ButtonText(if (confirmation != null) "确认覆盖" else if (prompt.save) "保存" else "打开", primary = true) { choose(name.text.toString()) }
     }
