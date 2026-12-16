@@ -16,6 +16,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.DialogWindow
+import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.window.rememberDialogState
@@ -161,7 +162,7 @@ private fun SearchBar(e: Editor) {
 }
 
 @Composable
-internal fun EditorWindow(ws: Workspace, trace: StartupTrace?) {
+internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) {
     val editor = ws.active
     LaunchedEffect(ws) {
         withFrameNanos {}

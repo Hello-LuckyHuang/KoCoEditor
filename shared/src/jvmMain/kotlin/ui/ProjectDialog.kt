@@ -11,7 +11,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
-import com.helloluckyhuang.mytextediter.app.Prompt
 import com.helloluckyhuang.mytextediter.ui.components.*
 import com.helloluckyhuang.mytextediter.workspace.Workspace
 import com.helloluckyhuang.mytextediter.workspace.createProject
@@ -83,16 +82,10 @@ internal fun ProjectDialog(ws: Workspace, clone: Boolean) {
             }
         }
         if (browsing) {
-            DialogWindow(onCloseRequest = { browsing = false }, title = "选择父目录",
-                state = rememberDialogState(width = 760.dp, height = 508.dp),
-                onPreviewKeyEvent = {
-                    if (it.type == KeyEventType.KeyDown && it.key == Key.Escape) { browsing = false; true } else false
-                }) {
-                Column(Modifier.fillMaxSize().background(Paper).padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    val start = remember { runCatching { Path.of(parent.text.toString()).takeIf { it.isAbsolute } }.getOrNull() ?: home }
-                    FilesPanel(ws, Prompt.Choose(false, folder = true) { parent.setTextAndPlaceCursorAtEnd(it.toString()) },
-                        start, dismiss = { browsing = false })
-                }
+            val start = runCatching { Path.of(parent.text.toString()).takeIf { it.isAbsolute } }.getOrNull() ?: home
+            NativePicker(window.windowHandle, start, folder = true, saveName = null,
+                dismiss = { browsing = false }, failed = { error = it }) {
+                parent.setTextAndPlaceCursorAtEnd(it.toString())
             }
         }
     }

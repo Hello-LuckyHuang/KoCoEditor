@@ -3,8 +3,10 @@ androidx-lifecycle = "2.11.1"
 composeMultiplatform = "1.13.0"
 kotlin = "2.5.0"
 kotlinx-coroutines = "1.11.0"
+lwjgl = "3.4.1"
 
 [libraries]
+lwjgl-nfd = { module = "org.lwjgl:lwjgl-nfd", version.ref = "lwjgl" }
 lsp4j = { module = "org.eclipse.lsp4j:org.eclipse.lsp4j", version = "0.24.0" }
 androidx-lifecycle-viewmodelCompose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "androidx-lifecycle" }
 androidx-lifecycle-runtimeCompose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "androidx-lifecycle" }
