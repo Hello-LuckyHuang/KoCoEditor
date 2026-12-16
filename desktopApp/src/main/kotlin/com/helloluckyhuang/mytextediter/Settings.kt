@@ -33,7 +33,7 @@ internal const val DEFAULT_FONT = "Consolas"
 
 internal data class EditorSettings(val font: String = DEFAULT_FONT, val size: Int = 16, val wrap: Boolean = false,
     val pairs: Boolean = true, val sticky: Boolean = true, val guides: Boolean = true,
-    val occurrences: Boolean = true, val selection: Boolean = true
+    val occurrences: Boolean = true, val selection: Boolean = true, val rainbow: Boolean = true
 )
 
 internal object Appearance {
@@ -52,7 +52,8 @@ internal object Appearance {
             p.getProperty("sticky", "true").toBoolean(),
             p.getProperty("guides", "true").toBoolean(),
             p.getProperty("occurrences", "true").toBoolean(),
-            p.getProperty("selection", "true").toBoolean()
+            p.getProperty("selection", "true").toBoolean(),
+            p.getProperty("rainbow", "true").toBoolean()
         )
     }.getOrDefault(EditorSettings())
 
@@ -67,6 +68,7 @@ internal object Appearance {
                 setProperty("guides", value.guides.toString())
                 setProperty("occurrences", value.occurrences.toString())
                 setProperty("selection", value.selection.toString())
+                setProperty("rainbow", value.rainbow.toString())
             }
             val out = ByteArrayOutputStream()
             p.store(out, NAME)
@@ -89,6 +91,7 @@ internal fun SettingsWindow(editor: Editor) {
     var sticky by remember { mutableStateOf(original.sticky) }
     var occurrences by remember { mutableStateOf(original.occurrences) }
     var selection by remember { mutableStateOf(original.selection) }
+    var rainbow by remember { mutableStateOf(original.rainbow) }
     var guides by remember { mutableStateOf(original.guides) }
     val sizeInput = rememberTextFieldState(original.size.toString())
     val size = sizeInput.text.toString().toIntOrNull()
@@ -104,7 +107,7 @@ internal fun SettingsWindow(editor: Editor) {
     fun setSize(n: Int) = sizeInput.setTextAndPlaceCursorAtEnd(n.coerceIn(MIN_SIZE, MAX_SIZE).toString())
     fun save() {
         if (!valid || saving) return
-        val settings = EditorSettings(font, preview, wrap, pairs, sticky, guides, occurrences, selection)
+        val settings = EditorSettings(font, preview, wrap, pairs, sticky, guides, occurrences, selection, rainbow)
         saving = true
         scope.launch {
             try {
@@ -132,7 +135,7 @@ internal fun SettingsWindow(editor: Editor) {
         if (filtered.isNotEmpty()) list.scrollToItem(filtered.indexOf(font).coerceAtLeast(0))
     }
     DialogWindow(onCloseRequest = ::close, title = "设置", resizable = false,
-        state = rememberDialogState(width = 638.dp, height = 516.dp),
+        state = rememberDialogState(width = 638.dp, height = 548.dp),
         onPreviewKeyEvent = {
             if (it.type == KeyEventType.KeyDown && it.key == Key.Escape) { close(); true } else false
         }) {
@@ -172,12 +175,13 @@ internal fun SettingsWindow(editor: Editor) {
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                         Check("作用域吸顶", sticky) { sticky = it }
-                        Check("缩进引导线", guides) { guides = it }
+                        Check("结构引导线", guides) { guides = it }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                         Check("同名符号高亮", occurrences) { occurrences = it }
                         Check("选中文本高亮", selection) { selection = it }
                     }
+                    Check("彩虹括号", rainbow) { rainbow = it }
                     Label("预览", bold = true)
                     FontPreview(font, preview, wrap, Modifier.weight(1f).fillMaxWidth())
                 }
@@ -192,6 +196,7 @@ internal fun SettingsWindow(editor: Editor) {
                     pairs = true
                     sticky = true
                     guides = true
+                    rainbow = true
                     occurrences = true
                     selection = true
                     search.setTextAndPlaceCursorAtEnd("")

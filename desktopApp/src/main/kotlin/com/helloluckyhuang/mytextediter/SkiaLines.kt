@@ -34,7 +34,43 @@ internal class SkiaLines(
         maxLinesCount = 1
     }
     private val paint = Paint()
-    private data class Key(val value: String, val prior: String?, val label: Boolean, val source: String, val start: Int)
+    private data class Shade(val column: Int, val color: Int)
+    private data class Key(val value: String, val prior: String?, val label: Boolean, val source: String, val start: Int,
+        val shades: List<Shade>)
+    private var coloredTree: BracketGuides? = null
+    private val coloredRows = java.util.IdentityHashMap<Row, List<Shade>>()
+
+    // Convert sorted byte positions to expanded paragraph columns in one pass.
+    private fun shades(row: Row, codec: java.nio.charset.Charset): List<Shade> {
+        val tree = coloredTree ?: return emptyList()
+        coloredRows[row]?.let { return it }
+        if (coloredRows.size >= 1024) coloredRows.clear()
+        val first = tree.tokens.ceilingKey(row.offset)
+        if (first == null || first >= row.end || !row.editable) return emptyList()
+        val result = ArrayList<Shade>()
+        var byte = row.offset
+        var i = 0
+        var extra = 0
+        for ((pos, token) in tree.tokens.subMap(row.offset, row.end)) {
+            while (byte < pos && i < row.text.length) {
+                val cp = row.text.codePointAt(i)
+                val count = Character.charCount(cp)
+                if (cp == 9) extra += 3
+                byte += when {
+                    codec == Charsets.UTF_16LE || codec == Charsets.UTF_16BE -> 2 * count
+                    cp < 128 -> 1
+                    codec != Charsets.UTF_8 -> row.text.substring(i, i + count).toByteArray(codec).size
+                    cp < 2048 -> 2
+                    count == 2 -> 4
+                    else -> 3
+                }
+                i += count
+            }
+            if (i < row.text.length && byte == pos) result.add(Shade(i + extra, palette[token.depth % palette.size]))
+        }
+        coloredRows[row] = result
+        return result
+    }
     private val cache = object : LinkedHashMap<Key, Paragraph>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Paragraph>): Boolean {
             if (size <= 512) return false
@@ -76,9 +112,9 @@ internal class SkiaLines(
         return states[index]
     }
     private fun layout(
-        value: String, prior: String? = null, label: Boolean = false, source: String = value, start: Int = 0
+        value: String, prior: String? = null, label: Boolean = false, source: String = value, start: Int = 0, shades: List<Shade> = emptyList()
     ): Paragraph =
-        cache.getOrPut(Key(value, prior, label, source, start)) {
+        cache.getOrPut(Key(value, prior, label, source, start, shades)) {
             val builder = ParagraphBuilder(base, fonts)
             try {
                 if (label) {
@@ -87,17 +123,29 @@ internal class SkiaLines(
                     builder.popStyle()
                 } else {
                     var at = 0
+                    var next = 0
+                    fun appendUntil(end: Int) {
+                        while (next < shades.size && shades[next].column < end) {
+                            val shade = shades[next++]
+                            if (at < shade.column) builder.addText(value.substring(at, shade.column))
+                            builder.pushStyle(style(shade.color))
+                            builder.addText(value.substring(shade.column, shade.column + 1))
+                            builder.popStyle()
+                            at = shade.column + 1
+                        }
+                        if (at < end) builder.addText(value.substring(at, end))
+                        at = end
+                    }
                     if (syntax.active) for (span in colors(source, prior).spans) {
                         val from = max(0, span.start - start)
                         val to = min(value.length, span.end - start)
                         if (to <= from) continue
-                        if (at < from) builder.addText(value.substring(at, from))
+                        appendUntil(from)
                         builder.pushStyle(style(span.color.toArgb()))
-                        builder.addText(value.substring(from, to))
+                        appendUntil(to)
                         builder.popStyle()
-                        at = to
                     }
-                    if (at < value.length) builder.addText(value.substring(at))
+                    appendUntil(value.length)
                 }
                 builder.build().also { it.layout(1_000_000f) }
             } finally { builder.close() }
@@ -201,8 +249,16 @@ internal class SkiaLines(
         fill(0f, 0f, left - pad, doc.height.toFloat(), 0xFFF4F7F9.toInt())
         val ready = doc.featuresReady
         val guides = ready && Appearance.current.guides
+        val brackets = if (guides) doc.bracketGuides else null
+        val rainbow = if (ready && Appearance.current.rainbow) doc.bracketGuides else null
+        if (coloredTree !== rainbow) {
+            coloredRows.clear()
+            coloredTree = rainbow
+        }
+        val useIndent = guides && (syntax.language in indentationLanguages ||
+            syntax.language == "plaintext" && brackets?.hasScopes == false)
         fun guidesFor(page: Page, previous: IndentGuides?): IndentGuides? {
-            if (!guides) return null
+            if (!useIndent) return null
             val map = previous?.takeIf { it.source === page } ?: IndentGuides(page, syntax.language == "python")
             map.update(doc.caret)
             return map
@@ -211,6 +267,7 @@ internal class SkiaLines(
         bodyIndent = if (motion != null) guidesFor(opened?.source ?: doc.sourcePage, bodyIndent) else null
         val spaceWidth = if (guides) layout("    ").maxIntrinsicWidth / 4 else 0f
         val match = if (ready) doc.match() else null
+        val activePair = brackets?.enclosing(match?.first ?: doc.caret)
         val pinned = if (ready) doc.sticky() else emptyList()
         val pinnedBottom = pinned.lastOrNull()?.let { (pinned.size - 1) * lineHeight + it.visibleHeight } ?: 0
         stickyHeight = pinnedBottom
@@ -260,9 +317,10 @@ internal class SkiaLines(
             val original = source.rows[index]
             val value = row.text.expand()
             val state = prior(source, index, if (body) checkNotNull(bodyStates) else mainStates)
-            val paragraph = if (original === row || !syntax.active) layout(value, state)
+            val shades = shades(row, codec)
+            val paragraph = if (original === row || !syntax.active) layout(value, state, shades = shades)
                 else layout(value, state, source = original.text.expand(),
-                    start = original.text.expandedIndex(original.column(row.offset, codec)))
+                    start = original.text.expandedIndex(original.column(row.offset, codec)), shades = shades)
             fun x(at: Long) = origin + paragraph.edge(row.text, row.column(at, codec))
             if (cursor && doc.start == doc.end) fill(left - pad, y, doc.width.toFloat(), h, 0xFFF7FAFC.toInt())
             if (occurrences != null && occurrences.source === source) {
@@ -296,13 +354,46 @@ internal class SkiaLines(
             }
             val guideMap = if (body) bodyIndent else indent
             if (guideMap != null && !row.continued) {
+                // Retain outer Python/YAML indentation, but let real bracket
+                // ranges own the interior of a list, call or dictionary.
+                val boundary = brackets?.outerColumn(row.offset) ?: Int.MAX_VALUE
                 for (level in 1..guideMap.count(index)) {
-                    val guide = origin + (level - 1) * guideMap.step * spaceWidth
+                    val column = (level - 1) * guideMap.step
+                    if (column >= boundary) break
+                    val guide = origin + column * spaceWidth
                     if (guide > doc.width) break
                     if (guide < left - pad) continue
-                    val active = guideMap.isActive(index, level)
+                    val active = activePair == null && guideMap.isActive(index, level)
                     fill(guide.roundToInt().toFloat(), y, if (active) 1.5f * density else density, h,
                         if (active) 0xFF43889E.toInt() else 0xFFD5E0E7.toInt())
+                }
+            }
+            fun drawGuide(pair: BracketGuides.Guide) {
+                val active = pair === activePair
+                val color = if (rainbow != null) {
+                    val ink = palette[pair.depth % palette.size]
+                    if (active) ink else (ink and 0xFFFFFF) or 0x54000000
+                } else if (active) 0xFF287E97.toInt() else 0xFFC4D5DF.toInt()
+                val thickness = max(1f, (if (active) 1.5f else 1f) * density)
+                val rail = (origin + pair.column * spaceWidth - (2 + pair.lane * 2) * density).roundToInt().toFloat()
+                val opening = pair.open in row.offset until row.end
+                val closing = pair.close in row.offset until row.end
+                // Keep the elbows outside the glyphs. Use Skia's actual glyph
+                // positions for the ends, including tabs and wide characters.
+                val first = if (opening) y + h - 2 * density else y
+                val last = if (closing) y + 2 * density else y + h
+                fill(rail, first, thickness, last - first, color)
+                if (opening || closing) {
+                    val at = if (opening) pair.open else pair.close
+                    val tip = (x(at) + x(at + doc.unitBytes)) / 2
+                    val edge = if (opening) first else last - thickness
+                    fill(min(rail, tip), edge, abs(tip - rail) + thickness, thickness, color)
+                }
+            }
+            if (brackets != null) {
+                brackets.visit(row) { pair -> if (pair !== activePair) drawGuide(pair) }
+                if (activePair != null && activePair.open < row.end && activePair.close >= row.offset) {
+                    drawGuide(activePair)
                 }
             }
             fun highlight(pos: Long) {
@@ -407,7 +498,9 @@ internal class SkiaLines(
             val pin = layout("↑", label = true)
             pin.paint(canvas, left - 2.45f * pad, y + (h - pin.height) / 2)
             canvas.clipRect(Rect.makeXYWH(left - pad, topY, doc.width.toFloat(), h))
-            val title = layout(scope.title.expand())
+            val header = source.rows[source.index(scope.header)]
+            val inks = if (header.offset == scope.header && header.text == scope.title) shades(header, codec) else emptyList()
+            val title = layout(scope.title.expand(), shades = inks)
             title.paint(canvas, origin, y + (h - title.height) / 2)
             canvas.restore()
         }
@@ -423,5 +516,10 @@ internal class SkiaLines(
         paint.close()
     }
 
-    companion object { private val simple = setOf("plaintext", "log", "json", "yaml", "sql", "toml", "ini") }
+    companion object {
+        private val simple = setOf("plaintext", "log", "json", "yaml", "sql", "toml", "ini")
+        private val indentationLanguages = setOf("python", "yaml", "markdown", "shellscript", "lua", "log", "ini")
+        private val palette = intArrayOf(0xFF965700.toInt(), 0xFF7246BD.toInt(), 0xFF00728D.toInt(),
+            0xFFAC3365.toInt(), 0xFF16734A.toInt(), 0xFF2C5CBB.toInt())
+    }
 }

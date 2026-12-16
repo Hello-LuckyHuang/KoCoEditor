@@ -135,11 +135,12 @@ internal class DocumentState(
         }
     }
 
+    val bracketGuides get() = structure?.guides
     val unitBytes get() = if (file.bom == 2) 2L else 1L
     fun match(): Pair<Long, Long>? {
-        val map = structure?.pairs ?: return null
+        val map = structure?.guides?.tokens ?: return null
         val pos = if (caret in map) caret else caret - unitBytes
-        return map[pos]?.let { pos to it }
+        return map[pos]?.let { pos to it.mate }
     }
 
     fun jumpPair() = enqueue {

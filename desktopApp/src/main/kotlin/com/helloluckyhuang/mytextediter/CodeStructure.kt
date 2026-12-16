@@ -9,7 +9,7 @@ internal data class Block(
 )
 
 internal class CodeStructure(private val entire: Boolean) {
-    val pairs = HashMap<Long, Long>()
+    val guides = BracketGuides()
     val blocks = java.util.TreeMap<Long, Block>()
     class Scope(val block: Block, val line: Int, val end: Long) {
         var parent: Scope? = null
@@ -40,7 +40,7 @@ internal class CodeStructure(private val entire: Boolean) {
         }
     }
 
-    private data class Token(val symbol: Char, val pos: Long, val row: Long, val body: Long, val line: Int, val title: String)
+    private data class Token(val symbol: Char, val pos: Long, val row: Long, val body: Long, val line: Int, val title: String, val indent: Int = 0)
 
     fun enclosing(at: Long, count: Int): List<Block> {
         val found = ArrayList<Block>()
@@ -58,6 +58,11 @@ internal class CodeStructure(private val entire: Boolean) {
             val lang = languageOf(file.path)
             val syntax = Syntax(if (lang == "plaintext") "kotlin" else lang)
             val stack = ArrayDeque<Token>()
+            val generics = lang == "plaintext" || lang in AngleSyntax.genericLanguages
+            val markup = if (lang == "html" || lang == "xml") AngleSyntax.Markup(lang == "html", result.guides) else null
+            fun discardAngles() {
+                while (stack.lastOrNull()?.symbol == '<') stack.removeLast()
+            }
             val codec = file.charset
             var prior: String? = null
             var line = 0
@@ -80,12 +85,16 @@ internal class CodeStructure(private val entire: Boolean) {
                 prior = colors.continuation
                 val title = if (text.trim() == "{" && previousTitle.isNotBlank()) "$previousTitle {" else text.take(512)
                 previousTitle = text.take(512)
+                var indent = 0
+                for (ch in text) {
+                    if (ch != ' ' && ch != '\t') break
+                    indent += if (ch == '\t') 4 else 1
+                }
                 if (lang == "python" && text.isNotBlank() && !text.trimStart().startsWith('#')) {
-                    val level = text.takeWhile { it == ' ' || it == '\t' }.replace("\t", "    ").length
-                    finishIndent(level, offset)
+                    finishIndent(indent, offset)
                     val comment = colors.spans.firstOrNull { it.color == Syntax.COMMENT }?.start ?: text.length
                     if (text.take(comment).trimEnd().endsWith(':')) {
-                        indented.addLast(level to Token(':', offset, offset, end, line, title))
+                        indented.addLast(indent to Token(':', offset, offset, end, line, title))
                     }
                 }
                 if (lang == "python" && text.isNotBlank()) lastContentEnd = end
@@ -93,21 +102,40 @@ internal class CodeStructure(private val entire: Boolean) {
                 var from = 0
                 var pos = offset
                 for ((i, c) in text.withIndex()) {
-                    if (c !in OPEN && c !in CLOSE) continue
+                    val angle = c == '<' || c == '>'
+                    val boundary = generics && (c == ';' || c == '{' || c == '}' ||
+                        c == '&' && text.getOrNull(i + 1) == '&' || c == '|' && text.getOrNull(i + 1) == '|')
+                    if (c !in OPEN && c !in CLOSE && !boundary && !(angle && (generics || markup != null))) continue
                     while (span < colors.spans.size && colors.spans[span].end <= i) span++
                     val ink = colors.spans.getOrNull(span)
-                    if (ink != null && ink.start <= i && (ink.color == Syntax.STRING || ink.color == Syntax.COMMENT)) continue
+                    if (ink != null && ink.start <= i &&
+                        (ink.color == Syntax.STRING || ink.color == Syntax.COMMENT ||
+                            ink.color == Syntax.KEY && text[ink.start] in "\"'`")) continue
+                    if (boundary) {
+                        discardAngles()
+                        if (c != '{' && c != '}') continue
+                    }
+                    if (angle && generics) {
+                        if (c == '<' && !AngleSyntax.generic(text, i)) continue
+                        if (c == '>' && (stack.lastOrNull()?.symbol != '<' ||
+                                text.getOrNull(i - 1) == '-' || text.getOrNull(i - 1) == '=')) continue
+                    }
                     if (--limit < 0) return
                     pos += text.substring(from, i).toByteArray(codec).size
                     from = i
-                    if (c in OPEN) {
-                        stack.addLast(Token(c, pos, offset, end, line, if (c == '{') title else ""))
+                    if (angle && markup != null) {
+                        markup.accept(text, i, pos, line, indent)
+                    } else if (c in OPEN || c == '<') {
+                        stack.addLast(Token(c, pos, offset, end, line, if (c == '{') title else "", indent))
                     } else {
+                        if (c != '>') discardAngles()
                         val open = stack.lastOrNull() ?: continue
-                        if (open.symbol.partner() != c) continue
+                        if (c != '>' && open.symbol.partner() != c) continue
                         stack.removeLast()
-                        result.pairs[open.pos] = pos
-                        result.pairs[pos] = open.pos
+                        result.guides.pair(open.pos, pos, stack.size)
+                        if (line > open.line) {
+                            result.guides.add(open.pos, pos, minOf(open.indent, indent), stack.size)
+                        }
                         if (c == '}' && line > open.line + 1) {
                             result.record(Block(open.row, open.body, offset, line - open.line - 1, open.title), open.line)
                         }
@@ -149,6 +177,7 @@ internal class CodeStructure(private val entire: Boolean) {
             }
             if (lang == "python" && limit > 0 && (entire || source.rows.last().end == file.size))
                 finishIndent(-1, file.size)
+            result.guides.link()
             result.linkScopes()
             return result
         }
