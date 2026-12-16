@@ -1,0 +1,189 @@
+package com.helloluckyhuang.mytextediter.ui
+
+import com.helloluckyhuang.mytextediter.app.*
+import com.helloluckyhuang.mytextediter.editor.*
+import com.helloluckyhuang.mytextediter.language.lsp.Feature
+import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.mytextediter.settings.EditorSettings
+import com.helloluckyhuang.mytextediter.workspace.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import java.nio.file.Path
+
+internal enum class MainMenu(val label: String) {
+    File("文件"), Edit("编辑"), Selection("选择"), View("查看"),
+    Go("转到"), Run("运行"), Terminal("终端"), Help("帮助")
+}
+
+internal class MenuItem(
+    val title: String, val shortcut: String = "", val enabled: Boolean = true,
+    val checked: Boolean = false, val children: List<MenuItem> = emptyList(),
+    val divider: Boolean = false, val action: () -> Unit
+)
+
+private class MenuBuilder(val ws: Workspace) {
+    val items = mutableListOf<MenuItem>()
+    private var separate = false
+    private val editor = ws.active
+
+    fun section() { separate = items.isNotEmpty() }
+
+    fun item(title: String, shortcut: String = "", enabled: Boolean = true, checked: Boolean = false,
+             action: () -> Unit) {
+        items += MenuItem(title, shortcut, enabled, checked, divider = separate, action = action)
+        separate = false
+    }
+
+    fun document(title: String, shortcut: String = "", writable: Boolean = false, action: Editor.() -> Unit) {
+        item(title, shortcut, editor != null && (!writable || !editor.doc.readOnly)) { editor?.action() }
+    }
+
+    fun submenu(title: String, build: MenuBuilder.() -> Unit) {
+        val children = MenuBuilder(ws).apply(build).items
+        items += MenuItem(title, enabled = children.any { it.enabled }, children = children, divider = separate) {}
+        separate = false
+    }
+
+    fun line(title: String, shortcut: String, action: LineAction) =
+        document(title, shortcut, writable = true) { doc.lines(action) }
+
+    fun display(title: String, checked: Boolean, change: (EditorSettings) -> EditorSettings) {
+        item(title, checked = checked) {
+            ws.scope.launch {
+                try { Appearance.save(change(Appearance.current)) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { ws.message(e.message ?: "无法保存显示设置") }
+            }
+        }
+    }
+}
+
+internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuilder(ws).apply {
+    val tab = ws.active
+    val path = tab?.path
+    val root = ws.root
+    when (menu) {
+        MainMenu.File -> {
+            item("新建文本文件", "Ctrl+N", action = ws::newTab)
+            item("新建窗口", "Ctrl+Shift+N", action = ws.newWindow)
+            section()
+            item("打开文件…", "Ctrl+O", action = ws::chooseFile)
+            item("打开文件夹…", "Ctrl+Shift+O", action = ws::chooseFolder)
+            item("恢复上次工作区") { ws.restoreSession() }
+            item("重新打开关闭的标签", "Ctrl+Shift+T", ws.canReopen, action = ws::reopen)
+            section()
+            document("保存", "Ctrl+S") { save() }
+            document("另存为…", "Ctrl+Shift+S") { save(true) }
+            section()
+            submenu("首选项") {
+                item("设置…", "Ctrl+,", action = ws::settings)
+                item("键盘快捷方式") { ws.prompt = Prompt.Commands(true) }
+                document("关键词高亮…", "Ctrl+Shift+K") { configure(false) }
+                document("语言服务器配置…") { configure(true) }
+            }
+            section()
+            document("关闭标签", "Ctrl+W") { close() }
+            item("关闭文件夹", enabled = root != null) { ws.useFolder(null) }
+            item("关闭窗口", "Ctrl+Shift+W", action = ws::closeWindow)
+        }
+        MainMenu.Edit -> {
+            document("撤销", "Ctrl+Z", true) { doc.undo() }
+            document("重做", "Ctrl+Y", true) { doc.redo() }
+            section()
+            document("剪切", "Ctrl+X", true) { doc.cut() }
+            document("复制", "Ctrl+C") { doc.copySelection() }
+            document("粘贴", "Ctrl+V", true) { doc.paste() }
+            section()
+            document("查找…", "Ctrl+F") { searchMode() }
+            document("替换…", "Ctrl+H", true) { searchMode(replace = true) }
+            document("查找下一处", "F3") { find() }
+            document("查找上一处", "Shift+F3") { find(true) }
+            section()
+            item("在文件中查找…", "Ctrl+Shift+F") { ws.show(Panel.Search) }
+            item("在文件中替换…", "Ctrl+Shift+H") { ws.show(Panel.Replace) }
+            section()
+            line("切换行注释", "Ctrl+/", LineAction.Comment)
+            document("切换块注释", "Shift+Alt+A", true) { doc.transform(Transform.Block) }
+            submenu("行操作") {
+                document("在上方插入行", "Ctrl+Shift+Enter", true) { doc.insertLine(true) }
+                document("在下方插入行", "Ctrl+Enter", true) { doc.insertLine(false) }
+                line("删除行", "Ctrl+Shift+L", LineAction.Delete)
+                section()
+                line("增加缩进", "Tab", LineAction.Indent)
+                line("减少缩进", "Shift+Tab", LineAction.Outdent)
+            }
+            submenu("文本转换") {
+                for (transform in Transform.entries) {
+                    if (transform == Transform.Block) continue
+                    if (transform == Transform.Upper) section()
+                    document(transform.label, writable = true) { doc.transform(transform) }
+                }
+            }
+            section()
+            document("代码补全", "Ctrl+Space", true) { language(Feature.COMPLETE) }
+        }
+        MainMenu.Selection -> {
+            document("全选", "Ctrl+A") { doc.selectAll() }
+            document("选择整行", "Ctrl+L") { doc.selectCurrentLine() }
+            section()
+            line("向上复制行", "Shift+Alt+↑", LineAction.CopyUp)
+            line("向下复制行", "Shift+Alt+↓", LineAction.Duplicate)
+            line("向上移动行", "Alt+↑", LineAction.Up)
+            line("向下移动行", "Alt+↓", LineAction.Down)
+            section()
+            document("向上添加光标", "Ctrl+Alt+↑") { doc.addVertical(-1) }
+            document("向下添加光标", "Ctrl+Alt+↓") { doc.addVertical(1) }
+            document("添加下一处匹配", "Ctrl+Alt+D") { doc.selectOccurrences(false) }
+            document("选择全部匹配", "Ctrl+F2") { doc.selectOccurrences(true) }
+            document("移除其他光标", "Esc") { doc.clearSelection() }
+        }
+        MainMenu.View -> {
+            item("命令面板…", "Ctrl+Shift+P") { ws.prompt = Prompt.Commands(false) }
+            section()
+            item("资源管理器", "Ctrl+B", checked = ws.sidebar) { ws.sidebar = !ws.sidebar }
+            item("搜索", "Ctrl+Shift+F") { ws.show(Panel.Search) }
+            section()
+            val settings = Appearance.current
+            submenu("外观") {
+                document("放大", "Ctrl++") { action(Action.Larger) }
+                document("缩小", "Ctrl+-") { action(Action.Smaller) }
+                document("恢复默认字号", "Ctrl+0") { resetZoom() }
+                section()
+                display("粘性滚动", settings.sticky) { it.copy(sticky = !it.sticky) }
+                display("缩进引导线", settings.guides) { it.copy(guides = !it.guides) }
+                display("显示不可见字符", settings.showWhitespace) { it.copy(showWhitespace = !it.showWhitespace) }
+            }
+            display("自动换行", settings.wrap) { it.copy(wrap = !it.wrap) }
+            document("折叠或展开作用域", "Ctrl+Shift+-") { doc.toggleFold() }
+            document("全部展开", "Ctrl+Shift+U") { doc.unfold() }
+            document("查看说明", "F1") { language(Feature.HOVER) }
+        }
+        MainMenu.Go -> {
+            item("转到文件…", "Ctrl+P") { ws.show(Panel.Quick) }
+            document("转到定义", "F12") { language(Feature.DEFINITION) }
+            document("转到行…", "Ctrl+G") { searchMode(line = true) }
+            document("转到配对括号", "Ctrl+\\") { doc.jumpPair() }
+            document("下一条诊断", "F8") { language(problem = true) }
+            section()
+            item("上一个编辑器", "Ctrl+Shift+Tab", ws.tabs.size > 1) { ws.cycleTab(-1) }
+            item("下一个编辑器", "Ctrl+Tab", ws.tabs.size > 1) { ws.cycleTab(1) }
+            item("在资源管理器中显示", enabled = path != null) { path?.let { ws.tree.system(it, "reveal") } }
+        }
+        MainMenu.Run -> {
+            item("启动或重启语言服务", enabled = path != null) { tab?.let { it.stopServer(); it.language() } }
+            item("停止语言服务", enabled = tab?.code != null) { tab?.stopServer() }
+            section()
+            document("语言服务器配置…") { configure(true) }
+        }
+        MainMenu.Terminal -> {
+            item("新建终端") { ws.tree.system(root ?: path?.parent ?: Path.of(System.getProperty("user.home")), "terminal") }
+            item("在当前文件目录打开终端", enabled = path != null) { path?.let { ws.tree.system(it, "terminal") } }
+        }
+        MainMenu.Help -> {
+            item("显示所有命令", "Ctrl+Shift+P") { ws.prompt = Prompt.Commands(false) }
+            item("键盘快捷方式") { ws.prompt = Prompt.Commands(true) }
+            section()
+            item("关于 $NAME") { ws.message("$NAME\nCompose Desktop · Skia\nJava " + Runtime.version().feature()) }
+        }
+    }
+}.items

@@ -193,15 +193,19 @@ internal class Workspace(
         if (root == null) { sidebar = true; chooseFolder(mode) } else panel = mode
     }
 
+    fun cycleTab(step: Int) {
+        active?.let { activate(tabs[(tabs.indexOf(it) + step).mod(tabs.size)]) }
+    }
+
     fun key(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown || blocked) return false
         if (event.isAltPressed && event.key == Key.One) { sidebar = !sidebar; return true }
         if (!event.isCtrlPressed || event.isAltPressed) return false
         val shift = event.isShiftPressed
         when (event.key) {
-            Key.Tab -> active?.let { activate(tabs[(tabs.indexOf(it) + if (shift) -1 else 1).mod(tabs.size)]) }
+            Key.Tab -> cycleTab(if (shift) -1 else 1)
             Key.B -> sidebar = !sidebar
-            Key.P -> show(Panel.Quick)
+            Key.P -> if (shift) prompt = Prompt.Commands(false) else show(Panel.Quick)
             Key.F -> if (shift) show(Panel.Search) else return false
             Key.H -> if (shift) show(Panel.Replace) else return false
             Key.O -> if (shift) chooseFolder() else chooseFile()

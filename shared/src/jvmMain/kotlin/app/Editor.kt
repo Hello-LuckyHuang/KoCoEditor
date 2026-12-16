@@ -39,6 +39,7 @@ internal fun loadDocument(path: Path?, at: Long = 0, cursor: Long? = null): Load
 
 internal sealed interface Prompt {
     data object Settings : Prompt
+    data class Commands(val shortcuts: Boolean) : Prompt
     data class Project(val clone: Boolean) : Prompt
     data class Message(val text: String) : Prompt
     data class Confirm(val next: () -> Unit) : Prompt

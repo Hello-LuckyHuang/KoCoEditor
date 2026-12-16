@@ -23,13 +23,6 @@ import com.helloluckyhuang.mytextediter.app.Action
 import com.helloluckyhuang.mytextediter.app.CodeSupport
 import com.helloluckyhuang.mytextediter.app.Editor
 import com.helloluckyhuang.mytextediter.app.StartupTrace
-import com.helloluckyhuang.mytextediter.editor.LineAction
-import com.helloluckyhuang.mytextediter.editor.Transform
-import com.helloluckyhuang.mytextediter.editor.insertLine
-import com.helloluckyhuang.mytextediter.editor.lines
-import com.helloluckyhuang.mytextediter.editor.selectOccurrences
-import com.helloluckyhuang.mytextediter.editor.transform
-import com.helloluckyhuang.mytextediter.language.lsp.Feature
 import com.helloluckyhuang.mytextediter.ui.components.Accent
 import com.helloluckyhuang.mytextediter.ui.components.controlSurface
 import com.helloluckyhuang.mytextediter.ui.components.choiceSurface
@@ -106,8 +99,6 @@ private fun Menus(ws: Workspace, trace: StartupTrace?) {
     val e = ws.active
     var open by remember { mutableStateOf("") }
     val offset = with(androidx.compose.ui.platform.LocalDensity.current) { 27.dp.roundToPx() }
-    val names = if (e == null) listOf("文件", "工作区", "查看")
-        else listOf("文件", "工作区", "编辑", "选择", "行", "转换", "查看", "代码")
     Row(Modifier.fillMaxWidth().background(Chrome).padding(start = 6.dp, top = 3.dp)
         .drawWithContent { drawContent(); if (e == null) trace?.painted(true) },
         verticalAlignment = Alignment.CenterVertically) {
@@ -118,88 +109,17 @@ private fun Menus(ws: Workspace, trace: StartupTrace?) {
             else if (!ws.blocked) open = "项目"
         }
         Box(Modifier.padding(horizontal = 5.dp).width(1.dp).height(15.dp).background(Line))
-        for (name in names) Box {
-            ButtonText(name, open == name) { if (!ws.blocked) open = name }
-            if (open == name) {
-                val entries = remember(name, e?.doc) { menuCommands(ws, name) }
-                CommandPopup(IntOffset(0, offset), entries) { open = ""; ws.refocus() }
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            for (menu in MainMenu.entries) Box {
+                ButtonText(menu.label, open == menu.label) { if (!ws.blocked) open = menu.label }
+                if (open == menu.label) {
+                    MainMenuPopup(offset, menuItems(ws, menu), switch = { step ->
+                        open = MainMenu.entries[(menu.ordinal + step).mod(MainMenu.entries.size)].label
+                    }) { open = ""; ws.refocus() }
+                }
             }
         }
     }
-}
-
-private fun menuCommands(ws: Workspace, name: String): List<Command> = when (name) {
-    "文件" -> buildList {
-        add(Command("新建标签", "Ctrl+N", ws::newTab))
-        add(Command("新建窗口", "Ctrl+Shift+N", ws.newWindow))
-        add(Command("打开文件夹…", "Ctrl+Shift+O", ws::chooseFolder))
-        add(Command("打开…", "Ctrl+O", ws::chooseFile))
-        ws.active?.let { e ->
-            add(Command("保存", "Ctrl+S") { e.save() })
-            add(Command("另存为…", "Ctrl+Shift+S") { e.save(true) })
-            add(Command("关闭标签", "Ctrl+W", e::close))
-        }
-        add(Command("重新打开关闭的标签", "Ctrl+Shift+T", ws::reopen))
-        add(Command("关闭窗口", "Ctrl+Shift+W", ws::closeWindow))
-    }
-    "工作区" -> listOf(
-        Command("项目侧栏", "Alt+1") { ws.sidebar = !ws.sidebar },
-        Command("打开文件夹…", "Ctrl+Shift+O", ws::chooseFolder),
-        Command("快速打开文件…", "Ctrl+P") { ws.show(Panel.Quick) },
-        Command("在文件中查找…", "Ctrl+Shift+F") { ws.show(Panel.Search) },
-        Command("在文件中替换…", "Ctrl+Shift+H") { ws.show(Panel.Replace) },
-        Command("恢复上次工作区") { ws.restoreSession() },
-        Command("关闭文件夹") { ws.useFolder(null) }
-    )
-    else -> ws.active?.let { documentCommands(it, name) } ?: listOf(Command("设置…", "Ctrl+,", ws::settings))
-}
-
-private fun documentCommands(e: Editor, name: String): List<Command> = when (name) {
-    "编辑" -> editCommands(e)
-    "选择" -> listOf(
-        Command("向上添加光标", "Ctrl+Alt+↑") { e.doc.addVertical(-1) },
-        Command("向下添加光标", "Ctrl+Alt+↓") { e.doc.addVertical(1) },
-        Command("添加下一处匹配", "Ctrl+Alt+D") { e.doc.selectOccurrences(false) },
-        Command("选择全部匹配", "Ctrl+F2") { e.doc.selectOccurrences(true) },
-        Command("移除其他光标", "Esc") { e.doc.clearSelection() }
-    )
-    "行" -> listOf(
-        Command("选择整行", "Ctrl+L") { e.doc.selectCurrentLine() },
-        Command("在上方插入行", "Ctrl+Shift+Enter") { e.doc.insertLine(true) },
-        Command("在下方插入行", "Ctrl+Enter") { e.doc.insertLine(false) },
-        Command("增加缩进", "Tab") { e.doc.lines(LineAction.Indent) },
-        Command("减少缩进", "Shift+Tab") { e.doc.lines(LineAction.Outdent) },
-        Command("切换行注释", "Ctrl+/") { e.doc.lines(LineAction.Comment) },
-        Command("切换块注释", "Shift+Alt+A") { e.doc.transform(Transform.Block) },
-        Command("复制到上一行", "Shift+Alt+↑") { e.doc.lines(LineAction.CopyUp) },
-        Command("复制到下一行", "Ctrl+D") { e.doc.lines(LineAction.Duplicate) },
-        Command("删除行", "Ctrl+Shift+L") { e.doc.lines(LineAction.Delete) },
-        Command("向上移动", "Alt+↑") { e.doc.lines(LineAction.Up) },
-        Command("向下移动", "Alt+↓") { e.doc.lines(LineAction.Down) }
-    )
-    "转换" -> Transform.entries.filter { it != Transform.Block }.map { action ->
-        Command(action.label) { e.doc.transform(action) }
-    }
-    "查看" -> listOf(
-        Command("转到配对括号", "Ctrl+\\") { e.doc.jumpPair() },
-        Command("折叠或展开作用域", "Ctrl+Shift+-") { e.doc.toggleFold() },
-        Command("全部展开", "Ctrl+Shift+U") { e.doc.unfold() },
-        Command("放大", "Ctrl++") { e.action(Action.Larger) },
-        Command("缩小", "Ctrl+-") { e.action(Action.Smaller) },
-        Command("恢复默认字号", "Ctrl+0", e::resetZoom),
-        Command("设置…", "Ctrl+,") { e.action(Action.Settings) }
-    )
-    "代码" -> listOf(
-        Command("关键词高亮…", "Ctrl+Shift+K") { e.configure(false) },
-        Command("代码补全", "Ctrl+J") { e.language(Feature.COMPLETE) },
-        Command("查看说明", "F1") { e.language(Feature.HOVER) },
-        Command("转到定义", "F12") { e.language(Feature.DEFINITION) },
-        Command("下一条诊断", "F8") { e.language(problem = true) },
-        Command("启动或重启语言服务") { e.stopServer(); e.language() },
-        Command("停止语言服务", run = e::stopServer),
-        Command("语言服务器配置…") { e.configure(true) }
-    )
-    else -> emptyList()
 }
 
 @Composable
