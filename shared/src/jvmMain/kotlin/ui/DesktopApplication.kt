@@ -37,8 +37,10 @@ fun launchEditor(args: Array<String>) {
             }
             DisposableEffect(workspace) { onDispose { workspace.dispose() } }
             val windowState = rememberWindowState(width = 1060.dp, height = 720.dp, position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center))
+            val shift = remember(workspace) { DoubleShift() }
             Window(
                 onCloseRequest = workspace::closeWindow,
+                onPreviewKeyEvent = { shift.handle(it, workspace) },
                 state = windowState,
                 title = workspace.active?.title ?: NAME, icon = AppIcon
             ) {

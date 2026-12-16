@@ -35,8 +35,8 @@ import java.nio.file.*
 internal fun EditorDialog(ws: Workspace, prompt: Prompt) {
     val editor = ws.active
     val title = when (prompt) {
-        is Prompt.Commands -> {
-            CommandPalette(ws, prompt.shortcuts)
+        is Prompt.Palette -> {
+            CommandPalette(ws, prompt.mode)
             return
         }
         is Prompt.Project -> {

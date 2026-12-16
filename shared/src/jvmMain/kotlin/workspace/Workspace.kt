@@ -68,7 +68,8 @@ internal class Workspace(
         activate(tab)
     }
 
-    fun open(target: Path, position: Position? = null, hit: Span? = null, pin: Boolean = false) {
+    fun open(target: Path, position: Position? = null, hit: Span? = null, pin: Boolean = false,
+             expected: TextFile? = null) {
         if (blocked) return
         opening?.cancel()
         opening = scope.launch {
@@ -77,6 +78,16 @@ internal class Workspace(
                 val existing = tabs.firstOrNull { it.path == path }
                 val loaded = if (existing == null) withContext(Dispatchers.IO) { loadDocument(path) } else null
                 if (blocked || existing != null && existing !in tabs) return@launch
+                if (expected != null) {
+                    val current = existing?.doc?.file ?: loaded?.file ?: return@launch
+                    val valid = withContext(Dispatchers.IO) { expected.unchanged() && current.unchanged() }
+                    if (blocked || existing != null && existing !in tabs) return@launch
+                    if (!valid || current.encoding != expected.encoding || existing != null &&
+                        (existing.dirty || existing.doc.file !== current || existing.doc.loadingEdit || existing.doc.hasPendingCommands)) {
+                        message("文件已更改或有未保存的编辑，请保存并重新搜索")
+                        return@launch
+                    }
+                }
                 val placeholder = active?.takeIf {
                     tabs.size == 1 && it.path == null && !it.pinned && !it.dirty && it.doc.file.size == 0L &&
                         !it.doc.loadingEdit && !it.doc.hasPendingCommands
@@ -193,6 +204,10 @@ internal class Workspace(
         if (root == null) { sidebar = true; chooseFolder(mode) } else panel = mode
     }
 
+    fun searchEverywhere() {
+        if (!blocked) prompt = Prompt.Palette(PaletteMode.Everywhere)
+    }
+
     fun cycleTab(step: Int) {
         active?.let { activate(tabs[(tabs.indexOf(it) + step).mod(tabs.size)]) }
     }
@@ -205,7 +220,7 @@ internal class Workspace(
         when (event.key) {
             Key.Tab -> cycleTab(if (shift) -1 else 1)
             Key.B -> sidebar = !sidebar
-            Key.P -> if (shift) prompt = Prompt.Commands(false) else show(Panel.Quick)
+            Key.P -> if (shift) prompt = Prompt.Palette(PaletteMode.Commands) else show(Panel.Quick)
             Key.F -> if (shift) show(Panel.Search) else return false
             Key.H -> if (shift) show(Panel.Replace) else return false
             Key.O -> if (shift) chooseFolder() else chooseFile()

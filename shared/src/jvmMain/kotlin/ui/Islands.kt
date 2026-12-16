@@ -40,6 +40,7 @@ internal fun EmptyWorkspace(ws: Workspace, trace: StartupTrace?) {
             StartAction("file", "打开文件", "Ctrl+O", ws::chooseFile)
             StartAction("folder-open", "打开文件夹", "Ctrl+Shift+O", ws::chooseFolder)
             if (ws.canReopen) StartAction("history", "恢复关闭的文件", "Ctrl+Shift+T", ws::reopen)
+            StartAction("search", "随处搜索", "双击 Shift", ws::searchEverywhere)
             StartAction("folder-clock", "恢复上次工作区", "") { ws.restoreSession() }
         }
     }

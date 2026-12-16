@@ -222,6 +222,9 @@ internal class DocumentState(
         private set
     fun finishFold() { foldMotion = null }
 
+    // A published analysis snapshot is immutable. Search only already indexed scopes.
+    val indexedScopes get() = structure?.blocks?.values.orEmpty()
+
     fun blockAt(at: Long) = folds.firstOrNull { it.header == at } ?: structure?.blocks?.get(at)
     fun toggleFold(clickedHeader: Long? = null): Unit = enqueue {
         val job = analysis

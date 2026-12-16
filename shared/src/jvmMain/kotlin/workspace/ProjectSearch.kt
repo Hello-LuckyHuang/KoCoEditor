@@ -31,7 +31,7 @@ private class Rule(val base: Path, source: String) {
     }
 }
 
-private fun fuzzy(path: String, term: String): Int? {
+internal fun fuzzy(path: String, term: String): Int? {
     var pos = 0
     var cost = 0
     for (c in term) {

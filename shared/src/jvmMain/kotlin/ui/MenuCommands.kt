@@ -77,7 +77,7 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
             section()
             submenu("首选项") {
                 item("设置…", "Ctrl+,", action = ws::settings)
-                item("键盘快捷方式") { ws.prompt = Prompt.Commands(true) }
+                item("键盘快捷方式") { ws.prompt = Prompt.Palette(PaletteMode.Shortcuts) }
                 document("关键词高亮…", "Ctrl+Shift+K") { configure(false) }
                 document("语言服务器配置…") { configure(true) }
             }
@@ -138,7 +138,7 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
             document("移除其他光标", "Esc") { doc.clearSelection() }
         }
         MainMenu.View -> {
-            item("命令面板…", "Ctrl+Shift+P") { ws.prompt = Prompt.Commands(false) }
+            item("命令面板…", "Ctrl+Shift+P") { ws.prompt = Prompt.Palette(PaletteMode.Commands) }
             section()
             item("资源管理器", "Ctrl+B", checked = ws.sidebar) { ws.sidebar = !ws.sidebar }
             item("搜索", "Ctrl+Shift+F") { ws.show(Panel.Search) }
@@ -159,6 +159,7 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
             document("查看说明", "F1") { language(Feature.HOVER) }
         }
         MainMenu.Go -> {
+            item("随处搜索…", "双击 Shift", action = ws::searchEverywhere)
             item("转到文件…", "Ctrl+P") { ws.show(Panel.Quick) }
             document("转到定义", "F12") { language(Feature.DEFINITION) }
             document("转到行…", "Ctrl+G") { searchMode(line = true) }
@@ -180,8 +181,8 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
             item("在当前文件目录打开终端", enabled = path != null) { path?.let { ws.tree.system(it, "terminal") } }
         }
         MainMenu.Help -> {
-            item("显示所有命令", "Ctrl+Shift+P") { ws.prompt = Prompt.Commands(false) }
-            item("键盘快捷方式") { ws.prompt = Prompt.Commands(true) }
+            item("显示所有命令", "Ctrl+Shift+P") { ws.prompt = Prompt.Palette(PaletteMode.Commands) }
+            item("键盘快捷方式") { ws.prompt = Prompt.Palette(PaletteMode.Shortcuts) }
             section()
             item("关于 $NAME") { ws.message("$NAME\nCompose Desktop · Skia\nJava " + Runtime.version().feature()) }
         }
