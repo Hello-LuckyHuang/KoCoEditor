@@ -265,6 +265,8 @@ internal class SkiaLines(
         canvas.restore()
     }
 
+    // This renderer is recreated on font, zoom and density changes.
+    private val indentPixels = hashMapOf(0 to 0)
     private var indent: IndentGuides? = null
     private var bodyIndent: IndentGuides? = null
 
@@ -304,13 +306,13 @@ internal class SkiaLines(
         }
         fun guidesFor(page: Page, previous: IndentGuides?): IndentGuides? {
             if (!guides) return null
-            val map = previous?.takeIf { it.source === page } ?: IndentGuides(page, syntax.language == "python")
-            map.update(doc.caret)
-            return map
+            return previous?.takeIf { it.source === page && it.brackets === brackets }
+                ?: IndentGuides(page, syntax.language == "python", brackets)
         }
         indent = guidesFor(source, indent)
         bodyIndent = if (motion != null) guidesFor(opened?.source ?: doc.sourcePage, bodyIndent) else null
-        val spaceWidth = if (guides) layout("    ").maxIntrinsicWidth / 4 else 0f
+        val activeIndent = indent?.active(doc.caret)
+        val activeBodyIndent = bodyIndent?.active(doc.caret)
         val match = if (ready) doc.match() else null
         val activePair = brackets?.enclosing(match?.first ?: doc.caret)
         val pinned = if (ready) doc.sticky() else emptyList()
@@ -398,19 +400,24 @@ internal class SkiaLines(
                 val to = x(doc.end) + if (doc.end >= row.end && row.delimiter.isNotEmpty()) cell else 0
                 fill(from, y, max(1f, to - from), h, 0xFFBADDF8.toInt())
             }
-            val guideMap = if (body) bodyIndent else indent
-            if (guideMap != null && !row.continued) {
-                for (level in 1..guideMap.count(index)) {
-                    val column = (level - 1) * guideMap.step
-                    val guide = origin + column * spaceWidth
-                    if (guide > doc.width) break
-                    if (guide < left - pad) continue
-                    // Brackets only determine which existing indent guide to emphasize.
-                    val active = if (activePair == null) guideMap.isActive(index, level)
-                        else activePair.column / guideMap.step == level - 1 &&
-                            row.offset > activePair.open && row.end <= activePair.close
-                    fill(guide.roundToInt().toFloat(), y, 1f, h,
+            if (guides && !row.continued) {
+                var level = (if (body) bodyIndent else indent)?.at(index)
+                val current = if (body) activeBodyIndent else activeIndent
+                while (level != null) {
+                    val column = level.column
+                    val px = indentPixels.getOrPut(column) {
+                        // Skia indexes the expanded string, including the four
+                        // spaces of each tab. Empty lines inherit the same x.
+                        if (column < value.length) paragraph.edge(value, column)
+                        else layout(" ".repeat(column)).maxIntrinsicWidth.roundToInt()
+                    }
+                    val guide = origin + px
+                    if (guide < left - pad) break
+                    val active = if (activePair == null) level === current
+                        else activePair.column == column && row.offset > activePair.open && row.end <= activePair.close
+                    if (guide < doc.width) fill(guide, y, 1f, h,
                         if (active) 0xFF898989.toInt() else 0xFFDDDDDD.toInt())
+                    level = level.parent
                 }
             }
             fun highlight(pos: Long) {
