@@ -37,7 +37,6 @@ import com.helloluckyhuang.mytextediter.ui.components.Surface
 import com.helloluckyhuang.mytextediter.ui.components.tone
 import com.helloluckyhuang.mytextediter.ui.editor.UnifiedTextBox
 import com.helloluckyhuang.mytextediter.ui.explorer.Explorer
-import com.helloluckyhuang.mytextediter.ui.explorer.Outline
 import com.helloluckyhuang.mytextediter.ui.explorer.WorkspacePanel
 import com.helloluckyhuang.mytextediter.workspace.*
 
@@ -224,17 +223,7 @@ private fun ColumnScope.EditorContent(editor: Editor, trace: StartupTrace?) {
     }
     if (editor.search) SearchBar(editor)
     Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
-    val prefs = Appearance.current
-    if (prefs.outline && prefs.outlinePlace == "编辑区右侧") {
-        Row(Modifier.weight(1f).fillMaxWidth()) {
-            UnifiedTextBox(editor, Modifier.weight(1f).fillMaxHeight(), trace)
-            Outline(editor, Modifier.width(235.dp).fillMaxHeight())
-        }
-    } else {
-        UnifiedTextBox(editor, Modifier.weight(1f).fillMaxWidth(), trace)
-        if (prefs.outline && prefs.outlinePlace == "编辑区下方")
-            Outline(editor, Modifier.fillMaxWidth().heightIn(max = 160.dp))
-    }
+    UnifiedTextBox(editor, Modifier.weight(1f).fillMaxWidth(), trace)
     editor.help?.let { message ->
         Row(Modifier.fillMaxWidth().padding(5.dp, 3.dp).controlSurface(Paper).padding(start = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {

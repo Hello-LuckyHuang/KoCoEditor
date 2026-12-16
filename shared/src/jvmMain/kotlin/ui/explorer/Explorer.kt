@@ -293,8 +293,6 @@ internal fun Explorer(ws: Workspace) {
                     CommandPopup(point, commands) { menu = null }
                 }
             }
-            if (prefs.outline && prefs.outlinePlace == "文件树下方")
-                ws.active?.let { Outline(it, Modifier.fillMaxWidth().heightIn(max = 170.dp)) }
             pendingDrop?.let { (target, move) ->
                 val exit = remember { DialogExit() }
                 var skip by remember { mutableStateOf(false) }
@@ -368,27 +366,3 @@ internal fun Explorer(ws: Workspace) {
 
 private fun Path.display(separator: String) = if (separator == "/" || separator == "\\")
     toString().replace(java.io.File.separator, separator) else toString()
-
-@Composable
-internal fun Outline(editor: Editor, modifier: Modifier) {
-    val blocks = editor.doc.indexedScopes
-    if (blocks.isEmpty()) return
-    var expanded by remember { mutableStateOf(true) }
-    Column(modifier.background(Paper)) {
-        Label(if (expanded) "⌄  大纲" else "›  大纲",
-            Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(6.dp), bold = true)
-        if (expanded) {
-            val items = remember(blocks) { blocks.sortedBy { it.header } }
-            LazyColumn {
-                items(items) { block ->
-                    val hover = remember { MutableInteractionSource() }
-                    Label(block.title.trim(), Modifier.fillMaxWidth().choiceSurface(hover)
-                        .clickable(hover, indication = null) {
-                            editor.doc.select(block.header, block.header)
-                            editor.focus++
-                        }.padding(horizontal = 12.dp, vertical = 4.dp))
-                }
-            }
-        }
-    }
-}

@@ -12,7 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal object Appearance {
-    private val retiredOptions = setOf("proxy", "icon", "systemTitle", "smooth", "httpSide")
+    private val retiredOptions = setOf("proxy", "icon", "systemTitle", "smooth", "httpSide", "outline", "outlinePlace")
     private val path = Path.of(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), NAME, "settings.properties")
     var current by mutableStateOf(load())
         private set
