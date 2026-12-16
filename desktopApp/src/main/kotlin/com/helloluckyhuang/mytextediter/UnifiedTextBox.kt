@@ -105,7 +105,6 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
     fun measure(view: IntSize) {
         if (view.width > 0 && (!doc.uses(lines) || doc.width != view.width ||
                 doc.height != view.height || doc.gutter != gutter)) {
-            doc.foldWidth = with(density) { 28.dp.roundToPx() }
             val wrap = if (settings.wrap) {
                 val right = with(density) { 10.dp.roundToPx() }
                 WrapLayout(settings.font, size, max(lines.cell, view.width - gutter - right))
@@ -129,6 +128,19 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
     LaunchedEffect(doc, auto) {
         while (auto != 0) { delay(45); if (auto != 0) doc.autoSelect(auto < 0, abs(auto)) }
     }
+    val motion = doc.foldMotion
+    LaunchedEffect(doc, motion) {
+        if (motion == null) return@LaunchedEffect
+        val start = withFrameNanos { it }
+        while (doc.foldMotion === motion) {
+            val t = withFrameNanos { ((it - start) / 150_000_000f).coerceIn(0f, 1f) }
+            if (doc.foldMotion !== motion) break
+            motion.progress = t * t * (3f - 2f * t)
+            if (t >= 1f) doc.finishFold()
+        }
+    }
+    var pointer by remember(lines) { mutableStateOf(Offset.Unspecified) }
+    val overFold by remember(lines) { derivedStateOf { pointer.isSpecified && lines.foldAt(pointer) != null } }
     LaunchedEffect(doc, doc.animating) {
         var last = 0L
         while (doc.animating) withFrameNanos { now ->
@@ -150,7 +162,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                 }
                 InputSession(doc, lines, focus) { active = it }
                 // The editor owns selection and scrolling across page boundaries.
-                Box(Modifier.fillMaxSize().pointerHoverIcon(PointerIcon.Text).pointerInput(doc, lines) {
+                Box(Modifier.fillMaxSize().pointerHoverIcon(if (overFold) PointerIcon.Hand else PointerIcon.Text).pointerInput(doc, lines) {
                     var down = false
                     var lastClick = 0L
                     var lastPoint = Offset.Zero
@@ -160,6 +172,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                             val e = awaitPointerEvent()
                             val c = e.changes.firstOrNull() ?: continue
                             val pos = c.position
+                            pointer = if (e.type == PointerEventType.Exit) Offset.Unspecified else pos
                             when (e.type) {
                                 PointerEventType.Press -> {
                                     focus.requestFocus()
@@ -167,6 +180,15 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                                     if (e.buttons.isSecondaryPressed) {
                                         menu = IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
                                     } else if (e.buttons.isPrimaryPressed) {
+                                        val header = lines.foldAt(pos)
+                                        if (header != null) {
+                                            down = false
+                                            auto = 0
+                                            clicks = 0
+                                            doc.toggleFold(header)
+                                            c.consume()
+                                            continue
+                                        }
                                         down = true
                                         clicks = if (c.uptimeMillis - lastClick < 450 && (pos - lastPoint).getDistance() < 5*density.density)
                                             clicks % 3 + 1 else 1

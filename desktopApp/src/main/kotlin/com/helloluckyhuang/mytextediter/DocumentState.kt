@@ -136,16 +136,25 @@ internal class DocumentState(
         match()?.let { move(it.second, false) } ?: report("当前位置没有配对括号")
     }
 
+    class FoldView(val page: Page, val source: Page, val folds: List<Block>, val firstLine: Long?, val top: Int, val pixels: Int)
+    class FoldMotion(val block: Block, val before: FoldView, val expanding: Boolean) {
+        var progress by mutableFloatStateOf(0f)
+    }
+    var foldMotion by mutableStateOf<FoldMotion?>(null)
+        private set
+    fun finishFold() { foldMotion = null }
+
     fun blockAt(at: Long) = folds.firstOrNull { it.header == at } ?: structure?.blocks?.get(at)
     fun toggleFold(at: Long = caret) = enqueue {
         val header = if (loaded(at)) sourcePage.rows[sourcePage.index(at)].offset else at
         val block = blockAt(header) ?: structure?.enclosing(at, 1)?.lastOrNull()
             ?: return@enqueue report("当前位置没有可折叠的作用域")
-        folds = if (block in folds) folds - block else
+        val before = FoldView(page, sourcePage, folds, firstLine, top, pixelOffset)
+        val next = if (block in folds) folds - block else
             (folds.filterNot { it.header in block.body until block.end } + block).sortedBy { it.header }
         caret = block.header
         mark = caret
-        readCaret(caret)
+        readCaret(caret, next, FoldMotion(block, before, block in folds))
     }
 
     fun unfold() = enqueue {
@@ -223,6 +232,7 @@ internal class DocumentState(
     }
 
     fun resize(w: Int, h: Int, left: Int, lineHeight: Int, cell: Int, geometry: LineMetrics, layout: WrapLayout? = null) {
+        finishFold()
         width = w
         height = h
         gutter = left
@@ -235,13 +245,14 @@ internal class DocumentState(
         drain()
     }
 
-    fun scrollX(to: Int) { horizontal = to.coerceIn(0, maxHorizontal) }
+    fun scrollX(to: Int) {
+        finishFold()
+        horizontal = to.coerceIn(0, maxHorizontal)
+    }
 
     fun autoSelect(up: Boolean, steps: Int) {
         if (!loadingEdit) navigate(if (up) Key.DirectionUp else Key.DirectionDown, true, false, steps)
     }
-
-    var foldWidth = 26
 
     fun place(x: Int, y: Int, extend: Boolean, clicks: Int) {
         if (locked || stopped || loadingEdit) return
@@ -251,10 +262,6 @@ internal class DocumentState(
         }
         val row = page.rows[(top + (y.coerceIn(0, max(0, height - 1)) + pixelOffset) / heightOfRow)
             .coerceIn(page.rows.indices)]
-        if (!extend && x in (gutter - foldWidth) until gutter && blockAt(row.offset) != null) {
-            toggleFold(row.offset)
-            return
-        }
         if (!row.editable) return invalidRow()
         val column = metrics.columnAt(row, x - gutter + horizontal)
         val at = row.atColumn(column, file.charset)
@@ -309,7 +316,9 @@ internal class DocumentState(
     fun loaded(at: Long) = at >= page.rows.first().offset &&
         (at < page.rows.last().end || page.rows.last().end == file.size && at <= file.size)
 
-    private fun readCaret(at: Long, resume: (() -> Unit)? = null) {
+    private fun readCaret(
+        at: Long, collapsed: List<Block> = folds, motion: FoldMotion? = null, resume: (() -> Unit)? = null
+    ) {
         halt()
         val oldOffset = offset
         val fraction = position - top
@@ -317,16 +326,20 @@ internal class DocumentState(
         loadingEdit = true
         editingJob = scope.launch {
             try {
-                val collapsed = folds
                 val source = withContext(Dispatchers.IO) { snapshot.visiblePage(at, collapsed) }
                 val fresh = project(source, snapshot)
                 if (stopped) return@launch
                 val i = fresh.index(oldOffset)
+                folds = collapsed
                 showPage(source, fresh)
                 position = if (oldOffset in fresh.rows.first().offset..fresh.rows.last().end) i + fraction
                     else max(0.0, fresh.index(at) - visibleRows / 2.0)
                 loadingEdit = false
                 reveal()
+                if (motion != null && motion.block.header >= motion.before.page.rows[motion.before.top].offset &&
+                    motion.before.page.index(motion.block.header) - motion.before.top <= visibleRows) {
+                    foldMotion = motion
+                }
                 if (resume != null) commands.addFirst(resume)
                 drain()
             } catch (e: CancellationException) {
@@ -613,6 +626,7 @@ internal class DocumentState(
     }
 
     private fun halt() {
+        finishFold()
         adjusting = false
         animating = false
         distance = 0.0
@@ -623,6 +637,7 @@ internal class DocumentState(
     }
 
     fun scroll(lines: Double) {
+        finishFold()
         if (lines == 0.0 || stopped) return
         if (dragging) {
             val destination = dragTarget

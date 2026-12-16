@@ -1,5 +1,7 @@
 package com.helloluckyhuang.mytextediter
 
+import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.FontMgr
@@ -39,8 +41,12 @@ internal class SkiaLines(
             return true
         }
     }
-    private var current: Page? = null
-    private val states = arrayListOf<String?>(null)
+    private class Continuations {
+        var page: Page? = null
+        val states = arrayListOf<String?>(null)
+    }
+    private val mainStates = Continuations()
+    private var bodyStates: Continuations? = null
     // The next row needs the continuation already computed while painting
     // this one. Reuse those tokens, including across soft wraps.
     private var lastText: String? = null
@@ -55,10 +61,11 @@ internal class SkiaLines(
         return lastColors
     }
 
-    private fun prior(page: Page, index: Int): String? {
+    private fun prior(page: Page, index: Int, cache: Continuations): String? {
         if (!syntax.active || syntax.language in simple) return null
-        if (current !== page) {
-            current = page
+        val states = cache.states
+        if (cache.page !== page) {
+            cache.page = page
             states.clear()
             states.add(null)
         }
@@ -140,16 +147,41 @@ internal class SkiaLines(
         return x to ((i - doc.top) * lineHeight - doc.pixelOffset)
     }
 
+    private data class Target(val header: Long, val left: Float, val right: Float, val top: Float, val bottom: Float)
+    private var targets by mutableStateOf(emptyList<Target>())
+    fun foldAt(point: Offset) = targets.firstOrNull {
+        point.x >= it.left && point.x < it.right && point.y >= it.top && point.y < it.bottom
+    }?.header
+
+    private fun arrow(canvas: Canvas, x: Float, y: Float, open: Float) {
+        val unit = min(density, lineHeight / 14f)
+        paint.color = 0xFF456478.toInt()
+        paint.strokeWidth = 2f * unit
+        canvas.save()
+        canvas.translate(x, y)
+        canvas.rotate(90f * open)
+        canvas.drawLine(-2.5f * unit, -5f * unit, 2.5f * unit, 0.5f * unit, paint)
+        canvas.drawLine(-2.5f * unit, 5f * unit, 2.5f * unit, -0.5f * unit, paint)
+        canvas.restore()
+    }
+
     fun draw(canvas: Canvas, doc: DocumentState, blink: Boolean, problems: List<Mark>) {
-        val page = doc.page
+        val motion = doc.foldMotion
+        if (motion == null) bodyStates = null
+        else if (bodyStates == null) bodyStates = Continuations()
+        val before = motion?.before
+        val closed = before?.takeIf { motion.expanding }
+        val opened = before?.takeUnless { motion.expanding }
+        val page = closed?.page ?: doc.page
+        val source = closed?.source ?: doc.sourcePage
         val left = doc.gutter.toFloat()
         val origin = left - doc.horizontal
         val pad = 10f * density
         val codec = doc.file.charset
         val h = lineHeight.toFloat()
-        val top = doc.top
-        val last = min(page.rows.lastIndex, top + doc.visibleRows + 1)
-        val cursor = if (doc.loaded(doc.caret)) doc.caretIndex else -1
+        val top = closed?.top ?: doc.top
+        val pixels = closed?.pixels ?: doc.pixelOffset
+        val hits = mutableListOf<Target>()
         fun fill(x: Float, y: Float, w: Float, height: Float, color: Int) {
             paint.color = color
             canvas.drawRect(Rect.makeXYWH(x, y, w, height), paint)
@@ -159,17 +191,20 @@ internal class SkiaLines(
         val guides = ready && Appearance.current.guides
         val spaceWidth = if (guides) layout(" ").maxIntrinsicWidth else 0f
         val match = if (ready) doc.match() else null
-        val folds = if (doc.folds.isEmpty()) emptyMap() else doc.folds.associateBy { it.body }
-        fun advance(row: Row): Long = if (row.delimiter.isEmpty()) 0L else 1L + (folds[row.end]?.hidden ?: 0)
-        var number = doc.firstLine?.let { first ->
-            var n = first
-            for (k in 0 until top) n += advance(page.rows[k])
-            n
+        val pinned = if (ready) doc.sticky() else emptyList()
+        val pinnedBottom = pinned.size * h
+        val cursorIndex = if (!doc.loaded(doc.caret)) -1 else closed?.page?.index(doc.caret) ?: doc.caretIndex
+        val collapsed = closed?.folds ?: doc.folds
+        val folds = if (collapsed.isEmpty()) emptyMap() else collapsed.associateBy { it.body }
+        val openness = when {
+            motion == null -> 0f
+            motion.expanding -> motion.progress
+            else -> 1f - motion.progress
         }
-        for (i in top..last) {
+
+        fun drawRow(page: Page, source: Page, i: Int, y: Float, number: Long?, body: Boolean = false) {
             val row = page.rows[i]
-            val y = (i - top) * h - doc.pixelOffset
-            if (y >= doc.height) break
+            val cursor = !body && i == cursorIndex
             val label = when {
                 row.continued -> "↳"
                 number != null -> number.toString()
@@ -179,23 +214,33 @@ internal class SkiaLines(
                 val tag = layout(label, label = true)
                 tag.paint(canvas, left - 3 * pad - tag.maxIntrinsicWidth, y + (h - tag.height) / 2)
             }
-            if (number != null) number += advance(row)
-            val block = if (ready) doc.blockAt(row.offset) else null
+            val block = when {
+                !ready -> null
+                row.offset == motion?.block?.header -> motion.block
+                else -> doc.blockAt(row.offset)
+            }
             if (block != null) {
-                val icon = layout(if (block in doc.folds) "▸" else "▾", label = true)
-                icon.paint(canvas, left - 2.45f * pad, y + (h - icon.height) / 2)
+                val open = when {
+                    block === motion?.block -> openness
+                    block in doc.folds -> 0f
+                    else -> 1f
+                }
+                arrow(canvas, left - 2 * pad, y + h / 2, open)
+                if (!body && (motion == null || block === motion.block)) {
+                    hits.add(Target(block.header, left - 3 * pad, left - pad, max(pinnedBottom, y), y + h))
+                }
             }
             canvas.save()
             canvas.clipRect(Rect.makeXYWH(left - pad, y, doc.width.toFloat(), h))
-            val source = doc.sourcePage
             val index = if (page === source) i else source.index(row.offset)
             val original = source.rows[index]
             val value = row.text.expand()
-            val paragraph = if (original === row || !syntax.active) layout(value, prior(source, index))
-                else layout(value, prior(source, index), source = original.text.expand(),
+            val state = prior(source, index, if (body) checkNotNull(bodyStates) else mainStates)
+            val paragraph = if (original === row || !syntax.active) layout(value, state)
+                else layout(value, state, source = original.text.expand(),
                     start = original.text.expandedIndex(original.column(row.offset, codec)))
             fun x(at: Long) = origin + paragraph.edge(row.text, row.column(at, codec))
-            if (i == cursor && doc.start == doc.end) fill(left - pad, y, doc.width.toFloat(), h, 0xFFF7FAFC.toInt())
+            if (cursor && doc.start == doc.end) fill(left - pad, y, doc.width.toFloat(), h, 0xFFF7FAFC.toInt())
             if (doc.start < doc.end && row.offset < doc.end && row.end > doc.start) {
                 val from = x(doc.start)
                 val to = x(doc.end) + if (doc.end >= row.end && row.delimiter.isNotEmpty()) cell else 0
@@ -223,9 +268,14 @@ internal class SkiaLines(
                 highlight(match.second)
             }
             paragraph.paint(canvas, origin, y + (h - paragraph.height) / 2)
-            folds[row.end]?.let {
-                val note = layout("  …  ${it.hidden} 行", label = true)
-                note.paint(canvas, origin + paragraph.maxIntrinsicWidth, y + (h - note.height) / 2)
+            val folded = if (body) opened?.folds?.find { it.body == row.end } else folds[row.end]
+            if (folded != null && folded != motion?.block) {
+                val note = layout(" …  ${folded.hidden} 行 ", label = true)
+                val w = note.maxIntrinsicWidth + 4 * density
+                val x = origin + paragraph.maxIntrinsicWidth + 4 * density
+                fill(x, y + density, w, h - 2 * density, 0xFFE2EDF5.toInt())
+                note.paint(canvas, x + 2 * density, y + (h - note.height) / 2)
+                if (motion == null) hits.add(Target(folded.header, max(left - pad, x), x + w, max(pinnedBottom, y), y + h))
             }
             for (mark in problems) if (mark.start < row.end && mark.end > row.offset) {
                 val a = x(mark.start)
@@ -240,12 +290,61 @@ internal class SkiaLines(
                     px += 4*density
                 }
             }
-            if (blink && i == cursor && !doc.locked) {
+            if (blink && cursor && !doc.locked) {
                 fill(x(doc.caret), y + 2*density, max(1f, 1.5f*density), h - 4*density, 0xFF07384B.toInt())
             }
             canvas.restore()
         }
-        val pinned = if (ready) doc.sticky() else emptyList()
+        fun advance(row: Row): Long = if (row.delimiter.isEmpty()) 0L else 1L + (folds[row.end]?.hidden ?: 0)
+        var number = (if (closed == null) doc.firstLine else closed.firstLine)?.let { first ->
+            var n = first
+            for (k in 0 until top) n += advance(page.rows[k])
+            n
+        }
+        // Use the collapsed page for the suffix. Reveal visual rows from the
+        // expanded page inside a moving clip, even for a many-thousand-line block.
+        val expanded = opened?.page ?: doc.page
+        // Near EOF the shorter page may be clamped to a different top row.
+        // Keep the header and the lower edge of the reveal moving together.
+        val shift = if (motion == null) 0f else {
+            val header = motion.block.header
+            val expandedY = (expanded.index(header) - (opened?.top ?: doc.top)) * h - (opened?.pixels ?: doc.pixelOffset)
+            val collapsedY = (page.index(header) - top) * h - pixels
+            expandedY - collapsedY
+        }
+        var y = shift * openness - pixels
+        for (i in top..page.rows.lastIndex) {
+            if (y >= doc.height) break
+            val row = page.rows[i]
+            drawRow(page, source, i, y, number)
+            y += h
+            if (motion != null && row.end == motion.block.body && y < doc.height) {
+                val fullSource = opened?.source ?: doc.sourcePage
+                val start = expanded.index(motion.block.body)
+                var limit = start
+                while (limit < expanded.rows.size && limit - start < doc.visibleRows &&
+                    expanded.rows[limit].offset < motion.block.end) limit++
+                val available = doc.height - y - shift * (1f - openness)
+                val gap = min(max(0f, available), (limit - start) * h) * openness
+                canvas.save()
+                canvas.clipRect(Rect.makeXYWH(0f, y, doc.width.toFloat(), gap))
+                var bodyNumber = number?.plus(1)
+                for (j in start until limit) {
+                    val dy = (j - start) * h
+                    if (dy >= gap) break
+                    drawRow(expanded, fullSource, j, y + dy, bodyNumber, body = true)
+                    val line = expanded.rows[j]
+                    if (line.delimiter.isNotEmpty()) {
+                        val hidden = opened?.folds?.find { it.body == line.end }?.hidden ?: 0
+                        bodyNumber = bodyNumber?.plus(1 + hidden)
+                    }
+                }
+                canvas.restore()
+                y += gap
+            }
+            number = number?.plus(advance(row))
+        }
+        targets = hits
         pinned.forEachIndexed { i, scope ->
             val y = i * h
             fill(0f, y, doc.width.toFloat(), h, 0xFFF0F6F7.toInt())
