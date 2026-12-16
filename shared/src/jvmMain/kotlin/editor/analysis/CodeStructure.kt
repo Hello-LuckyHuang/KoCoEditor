@@ -61,9 +61,8 @@ internal class CodeStructure(private val entire: Boolean) {
     }
 
     companion object {
-        fun scan(file: TextFile, source: Page, entire: Boolean, folds: List<Block>, check: () -> Unit): CodeStructure {
+        fun scan(file: TextFile, source: Page, entire: Boolean, folds: List<Block>, lang: String = languageOf(file.path), check: () -> Unit): CodeStructure {
             val result = CodeStructure(entire)
-            val lang = languageOf(file.path)
             val syntax = Syntax(if (lang == "plaintext") "kotlin" else lang)
             val stack = ArrayDeque<Token>()
             val generics = lang == "plaintext" || lang in AngleSyntax.genericLanguages

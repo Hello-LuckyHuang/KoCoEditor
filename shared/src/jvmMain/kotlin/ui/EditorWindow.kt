@@ -29,9 +29,7 @@ import com.helloluckyhuang.mytextediter.editor.insertLine
 import com.helloluckyhuang.mytextediter.editor.lines
 import com.helloluckyhuang.mytextediter.editor.selectOccurrences
 import com.helloluckyhuang.mytextediter.editor.transform
-import com.helloluckyhuang.mytextediter.language.languageOf
 import com.helloluckyhuang.mytextediter.language.lsp.Feature
-import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.ui.components.Accent
 import com.helloluckyhuang.mytextediter.ui.components.controlSurface
 import com.helloluckyhuang.mytextediter.ui.components.choiceSurface
@@ -239,35 +237,6 @@ private fun SearchBar(e: Editor) {
 }
 
 @Composable
-private fun Status(e: Editor) {
-    val file = e.doc.file
-    val path = file.path
-    val language = languageOf(path)
-    val size = remember(file.size) {
-        val digits = file.size.toString()
-        buildString {
-            for (i in digits.indices) {
-                if (i > 0 && (digits.length - i) % 3 == 0) append(',')
-                append(digits[i])
-            }
-            append(" B")
-        }
-    }
-    Row(Modifier.fillMaxWidth().height(26.dp).background(Chrome).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-        if (e.doc.secondary.isNotEmpty()) Label("${e.doc.secondary.size + 1} 个光标", color = Accent)
-        Label(e.status, Modifier.weight(1f))
-        e.code?.let { Label(it.badge, color = Accent) }
-        Label(if (language == "plaintext") "纯文本" else language)
-        Label(if (Appearance.current.wrap) "自动换行" else "不换行")
-        Label("${e.zoom} sp")
-        Label(size)
-        Label(file.charset.name())
-        Label(when (e.doc.eol) { "\r\n" -> "CRLF"; "\n" -> "LF"; else -> "CR" })
-    }
-}
-
-@Composable
 internal fun EditorWindow(ws: Workspace, trace: StartupTrace?) {
     val editor = ws.active
     LaunchedEffect(ws) {
@@ -293,7 +262,7 @@ internal fun EditorWindow(ws: Workspace, trace: StartupTrace?) {
                 else key(editor) { EditorContent(editor, trace) }
             }
         }
-        if (editor != null) Status(editor) else Spacer(Modifier.height(4.dp))
+        if (editor != null) key(editor.doc) { StatusBar(editor) } else Spacer(Modifier.height(4.dp))
     }
     if (ws.changing && ws.panel == null) {
         DialogWindow(onCloseRequest = {}, title = "工作区", resizable = false,

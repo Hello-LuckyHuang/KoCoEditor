@@ -1,6 +1,5 @@
 package com.helloluckyhuang.mytextediter.editor
 
-import com.helloluckyhuang.mytextediter.language.languageOf
 import com.helloluckyhuang.mytextediter.text.Row
 import com.helloluckyhuang.mytextediter.text.TextFile
 import com.helloluckyhuang.mytextediter.text.atColumn
@@ -114,7 +113,7 @@ internal fun DocumentState.transform(action: Transform) = enqueue {
     val forward = caret == b
     val lineMode = action in setOf(Transform.Ascending, Transform.Descending, Transform.Reverse,
         Transform.Unique, Transform.Trim, Transform.Join)
-    val xml = languageOf(file.path) in setOf("html", "xml", "markdown")
+    val xml = languageId in setOf("html", "xml", "markdown")
     readForEdit({ snapshot ->
         var from = a
         var to = b

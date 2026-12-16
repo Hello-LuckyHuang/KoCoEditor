@@ -54,7 +54,8 @@ internal class Editor(
     val zoom get() = temporarySize ?: Appearance.current.size
     fun resetZoom() { temporarySize = null }
     var busy by mutableStateOf(false)
-    var dirty by mutableStateOf(false)
+    private var contentDirty by mutableStateOf(false)
+    val dirty get() = contentDirty || doc.outputEncoding != doc.file.encoding || doc.eol != doc.originalEol
     var status by mutableStateOf("")
     var help by mutableStateOf<String?>(null)
     var code by mutableStateOf<CodeSupport?>(null)
@@ -95,15 +96,15 @@ internal class Editor(
     val path get() = doc.file.path
     val title get() = (if (dirty) "* " else "") + (path?.toString() ?: "未命名") + "  —  " + NAME
 
-    private fun create(data: Loaded) = DocumentState(scope, data.file, data.page,
+    private fun create(data: Loaded, savedEol: String? = null) = DocumentState(scope, data.file, data.page,
         { if (!busy) status = it }, { edited ->
-            dirty = edited
+            contentDirty = edited
             searchJob?.cancel()
             previous = ""
             result = ""
             help = null
             code?.sync(debounce = true)
-        }, data.caret)
+        }, data.caret, savedEol)
 
     fun dispose() {
         searchJob?.cancel()
@@ -126,12 +127,18 @@ internal class Editor(
 
     internal fun install(data: Loaded, saved: Boolean = false) {
         if (!saved || code?.path != data.file.path) stopServer()
-        doc.stop()
-        doc = create(data)
+        val oldDoc = doc
+        oldDoc.stop()
+        doc = create(data, if (saved) oldDoc.eol else null).also {
+            it.indentUnit = oldDoc.indentUnit
+            it.readOnly = oldDoc.readOnly
+            it.setLanguage(oldDoc.languageOverride)
+        }
         if (saved) code?.sync(saved = true)
         help = null
         external = false
-        dirty = false
+        contentDirty = false
+        status = ""
         if (searchInput.isInitialized()) searchField.edit { replace(0, length, "") }
         previous = ""
         focus++
@@ -176,9 +183,13 @@ internal class Editor(
             }
             val cursor = doc.caret
             val at = doc.offset
+            val format = doc.outputEncoding
+            val newline = doc.eol.takeIf { it != doc.originalEol }
             work("正在保存…", {
-                file.save(target)
-                loadDocument(target, at, cursor)
+                val mapped = file.saveAs(target, format, newline, cursor)
+                val saved = TextFile.open(target, format)
+                val viewport = if (newline == null && format == file.encoding) at else mapped
+                Loaded(saved, saved.editorPage(viewport), mapped)
             }) {
                 install(it, true)
                 after?.invoke()
@@ -391,6 +402,13 @@ internal class Editor(
             keywords = list
         }
         dismiss()
+    }
+
+    fun switchLanguage(id: String?) = doc.enqueue {
+        val restart = code != null
+        stopServer()
+        doc.setLanguage(id)
+        if (restart && doc.languageId != "plaintext") language()
     }
 
     fun stopServer() {

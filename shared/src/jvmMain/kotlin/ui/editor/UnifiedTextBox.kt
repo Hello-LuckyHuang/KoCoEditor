@@ -34,7 +34,6 @@ import com.helloluckyhuang.mytextediter.editor.lines
 import com.helloluckyhuang.mytextediter.editor.newLine
 import com.helloluckyhuang.mytextediter.editor.typeText
 import com.helloluckyhuang.mytextediter.language.Syntax
-import com.helloluckyhuang.mytextediter.language.languageOf
 import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.ui.CommandPopup
 import com.helloluckyhuang.mytextediter.ui.CompletionPopup
@@ -105,7 +104,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
     }
     val density = LocalDensity.current
     val size = with(density) { editor.zoom.sp.toPx() }
-    val syntax = remember(editor.path, editor.keywords) { Syntax(languageOf(editor.path), editor.keywords) }
+    val syntax = remember(doc.languageId, editor.keywords) { Syntax(doc.languageId, editor.keywords) }
     val settings = Appearance.current
     val occurrences = if (doc.featuresReady) rememberOccurrences(doc, editor.code, settings) else null
     val lines = remember(doc, syntax, size, density, settings) {

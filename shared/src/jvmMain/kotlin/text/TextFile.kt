@@ -83,9 +83,10 @@ internal class TextFile private constructor(
     companion object {
         fun empty() = TextFile(null, null, Charsets.UTF_8, 0)
 
-        fun open(input: Path): TextFile {
+        fun open(input: Path, known: Encoding? = null): TextFile {
             val path = input.toRealPath()
             val stamp = path.stamp()
+            if (known != null) return TextFile(path, stamp, known.charset, known.bom)
             val head = FileChannel.open(path).use {
                 // Lossless GBK detection needs the whole sample. Otherwise only
                 // the BOM is needed before reading the first document window.
@@ -139,6 +140,28 @@ internal class TextFile private constructor(
         require(start >= bom && start <= end && end <= size && end - start <= Int.MAX_VALUE)
         verify()
         return charset.newDecoder().decode(ByteBuffer.wrap(read(start, (end - start).toInt()))).toString()
+    }
+
+    val encoding get() = Encoding(charset, bom)
+
+    fun saveAs(output: Path, format: Encoding, newline: String?, caret: Long): Long {
+        if (format == encoding && newline == null) {
+            save(output)
+            return caret
+        }
+        verify()
+        var mapped = caret
+        atomicWrite(output) { dest ->
+            channel().use { source ->
+                try {
+                    mapped = transcode(root, source, dest, this, format, newline, caret)
+                } catch (e: java.nio.charset.CharacterCodingException) {
+                    throw java.io.IOException("无法无损转换到 ${format.label}，原文件未修改", e)
+                }
+            }
+            verify()
+        }
+        return mapped
     }
 
     fun save(output: Path) {

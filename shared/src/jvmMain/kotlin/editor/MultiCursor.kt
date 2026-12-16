@@ -127,7 +127,7 @@ internal fun DocumentState.editMany(value: String, backwards: Boolean? = null, w
                     val pad = prefix.takeWhile { it == ' ' || it == '\t' }
                     val closer = prefix.trimEnd().lastOrNull()?.partner()
                     val extra = if (closer != null || prefix.trimEnd().endsWith(':'))
-                        if ('\t' in pad) "\t" else "    " else ""
+                        indentUnit else ""
                     val tail = if (closer != null && empty && row.text.getOrNull(prefix.length) == closer) eol + pad else ""
                     Change(span, eol + pad + extra + tail, tail.bytes())
                 }

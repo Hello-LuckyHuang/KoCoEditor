@@ -4,7 +4,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.toArgb
 import com.helloluckyhuang.mytextediter.editor.Mark
 import com.helloluckyhuang.mytextediter.language.Syntax
-import com.helloluckyhuang.mytextediter.language.languageOf
 import com.helloluckyhuang.mytextediter.language.lsp.Answer
 import com.helloluckyhuang.mytextediter.language.lsp.Feature
 import com.helloluckyhuang.mytextediter.language.lsp.LanguageSnapshot
@@ -28,7 +27,7 @@ internal data class Suggestion(val label: String, val from: Long, val to: Long, 
 internal class CodeSupport(
     val path: Path, private val scope: CoroutineScope, private val editor: Editor
 ) : LspEvents, AutoCloseable {
-    private val session = LspSession(path, languageOf(path), this)
+    private val session = LspSession(path, editor.doc.languageId, this)
     var snapshot by mutableStateOf<LanguageSnapshot?>(null)
         private set
     private var pending: Job? = null

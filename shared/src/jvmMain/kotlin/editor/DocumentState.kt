@@ -1,6 +1,7 @@
 package com.helloluckyhuang.mytextediter.editor
 
 import androidx.compose.runtime.*
+import com.helloluckyhuang.mytextediter.language.languageOf
 import androidx.compose.ui.input.key.Key
 import com.helloluckyhuang.mytextediter.editor.analysis.Block
 import com.helloluckyhuang.mytextediter.editor.analysis.BracketGuides
@@ -33,7 +34,7 @@ internal interface LineMetrics {
 internal class DocumentState(
     private val scope: CoroutineScope, private val original: TextFile, initial: Page,
     internal val report: (String) -> Unit, private val changed: (Boolean) -> Unit,
-    initialCaret: Long = original.bom.toLong()
+    initialCaret: Long = original.bom.toLong(), savedEol: String? = null
 ) {
     // The source page keeps file rows intact for syntax, logical columns and reflow.
     // The displayed page can have additional rows sharing the same byte positions.
@@ -45,7 +46,29 @@ internal class DocumentState(
         private set
     var file by mutableStateOf(original)
         private set
-    val eol = page.rows.firstOrNull { it.delimiter.isNotEmpty() }?.delimiter ?: "\r\n"
+    val originalEol = savedEol ?: page.rows.firstOrNull { it.delimiter.isNotEmpty() }?.delimiter ?: "\r\n"
+    var eol by mutableStateOf(originalEol)
+    var outputEncoding by mutableStateOf(original.encoding)
+    var readOnly by mutableStateOf(false)
+    var indentUnit by mutableStateOf(
+        if (initial.rows.firstOrNull { it.text.startsWith('\t') || it.text.startsWith("  ") }
+                ?.text?.startsWith('\t') == true) "\t" else "    "
+    )
+    var languageOverride by mutableStateOf<String?>(null)
+        private set
+    private val detectedLanguage = languageOf(original.path)
+    val languageId get() = languageOverride ?: detectedLanguage
+
+    fun setLanguage(id: String?) {
+        val previous = languageId
+        languageOverride = id
+        if (previous == languageId) return
+        unfold()
+        pendingPaint = null
+        analyzed = null
+        analyze()
+    }
+
     var caret by mutableLongStateOf(initialCaret.coerceIn(original.bom.toLong(), original.size))
         private set
     // A soft break has two visual caret positions but only one byte offset.
@@ -112,8 +135,6 @@ internal class DocumentState(
 
     val scrolling get() = loadingEdit || animating || waitingForSeek || job?.isActive == true
     private var stopped = false
-    private var lastReported = -1L
-    private var lastReportTime = 0L
     var featuresReady by mutableStateOf(false)
         private set
     private var structure by mutableStateOf<CodeStructure?>(null)
@@ -151,6 +172,7 @@ internal class DocumentState(
         if (!featuresReady || stopped) return
         val snapshot = file
         val source = sourcePage
+        val language = languageId
         val collapsed = folds
         val entire = snapshot.size <= FULL_ANALYSIS_LIMIT
         if (entire && analyzed === snapshot) return
@@ -161,7 +183,7 @@ internal class DocumentState(
             try {
                 if (entire && snapshot.size > 131072) delay(150)
                 val parsed = withContext(Dispatchers.IO) {
-                    CodeStructure.scan(snapshot, source, entire, collapsed) { ensureActive() }
+                    CodeStructure.scan(snapshot, source, entire, collapsed, language) { ensureActive() }
                 }
                 if (snapshot === file && !stopped) structure = parsed
             } catch (e: CancellationException) { throw e }
@@ -285,7 +307,6 @@ internal class DocumentState(
         val travel = min(12.0, visibleRows / 2.0)
         position = position.coerceIn(target.destination, min(maxPosition, target.destination + travel))
         animate(135.0 + 7.0 * (position - target.destination))
-        lastReported = -1
         refresh()
         resetBlink()
     }
@@ -344,7 +365,6 @@ internal class DocumentState(
             val keepCaret = loaded(caret) && caretIndex in top until top + visibleRows
             page = projected
             position = projected.index(oldOffset) + remainder
-            lastReported = -1
             if (keepCaret) reveal() else refresh()
         }
     }
@@ -388,7 +408,6 @@ internal class DocumentState(
         cellWidth = cell
         this.geometry = geometry
         if (layout != wrapping) rewrap(layout)
-        lastReported = -1
         refresh()
         drain()
     }
@@ -487,7 +506,6 @@ internal class DocumentState(
             mark = to
             caret = from
             upstream = false
-            lastReported = -1
             refresh()
             resetBlink()
         }
@@ -612,7 +630,6 @@ internal class DocumentState(
                     else max(0.0, fresh.index(at) - visibleRows / 2.0)
                 loadingEdit = false
                 if (keepViewport) {
-                    lastReported = -1
                     refresh()
                     resetBlink()
                 } else reveal()
@@ -643,7 +660,6 @@ internal class DocumentState(
         val width = max(1, this.width - gutter - 12)
         val left = horizontal.coerceIn(max(0, x - width), x)
         horizontal = if (wrapping == null) left else 0
-        lastReported = -1
         refresh()
         resetBlink()
     }
@@ -659,7 +675,6 @@ internal class DocumentState(
             readCaret(to, FoldState(foldState.all.filterNot { to in it.body until it.end }))
         } else if (!loaded(to)) readCaret(to)
         else if (show) reveal() else {
-            lastReported = -1
             refresh()
             resetBlink()
         }
@@ -752,6 +767,7 @@ internal class DocumentState(
     private val redoStack = ArrayDeque<History>()
 
     private fun restore(from: ArrayDeque<History>, to: ArrayDeque<History>) {
+        if (readOnly) return report("当前标签为只读，点击状态栏的锁即可解除")
         val entry = from.lastOrNull() ?: return
         val revision = entry.revision
         readCaret(revision.caret, revision.collapsed, revision = revision, edit = entry.edit, onCommit = {
@@ -786,6 +802,7 @@ internal class DocumentState(
     }
 
     internal fun commit(updated: TextFile, cursor: Long, anchor: Long, from: Long, to: Long, others: List<Span> = emptyList()) {
+        if (readOnly) return report("当前标签为只读，点击状态栏的锁即可解除")
         val delta = updated.size - file.size
         val keep = foldState.all.mapNotNull {
             when {
@@ -922,16 +939,6 @@ internal class DocumentState(
                 1.0 else ((viewportEnd - offset).toDouble() / max(1L, file.size - file.bom)).coerceIn(0.0, 0.99)
         }
         maxHorizontal = if (wrapping != null) 0 else max(horizontal, page.widthUnits * cellWidth + gutter + 18 - width)
-        val now = System.nanoTime()
-        if (offset != lastReported && (!animating || now - lastReportTime >= 50_000_000)) {
-            lastReported = offset
-            lastReportTime = now
-            val hundredths = (offset * 10_000.0 / max(1, file.size)).roundToInt()
-            val percent = "${hundredths / 100}.${hundredths / 10 % 10}${hundredths % 10}"
-            val selection = if (end > start) "    已选 ${end - start} B" else ""
-            val column = if (loaded(caret)) "    列 ${sourcePage.rows[sourcePage.index(caret)].column(caret, file.charset) + 1}" else ""
-            report("位置 $percent%    光标 $caret B$column$selection")
-        }
     }
 
     private fun bytePosition(at: Double = position): Double {

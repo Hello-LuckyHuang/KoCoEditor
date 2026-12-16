@@ -2,7 +2,6 @@ package com.helloluckyhuang.mytextediter.editor
 
 import com.helloluckyhuang.mytextediter.language.CLOSE
 import com.helloluckyhuang.mytextediter.language.escapedAt
-import com.helloluckyhuang.mytextediter.language.languageOf
 import com.helloluckyhuang.mytextediter.language.partner
 import com.helloluckyhuang.mytextediter.language.quoteEnd
 import com.helloluckyhuang.mytextediter.settings.Appearance
@@ -43,7 +42,7 @@ internal fun DocumentState.newLine() = enqueue {
     val indent = prefix.takeWhile { it == ' ' || it == '\t' }
     val closing = prefix.trimEnd().lastOrNull()?.partner()
     val inner = if (closing != null || prefix.trimEnd().endsWith(':'))
-        indent + if ('\t' in indent) "\t" else "    " else indent
+        indent + indentUnit else indent
     val before = eol + inner
     val after = if (start == end && closing != null && row.text.getOrNull(prefix.length) == closing) eol + indent else ""
     replace(start, end, before + after, start + before.toByteArray(file.charset).size)
@@ -53,10 +52,10 @@ internal enum class LineAction { Indent, Outdent, Comment, CopyUp, Duplicate, De
 
 internal fun DocumentState.lines(action: LineAction, tab: Boolean = false) = enqueue {
     if (secondary.isNotEmpty()) {
-        if (tab && action == LineAction.Indent) return@enqueue editMany("\t")
+        if (tab && action == LineAction.Indent) return@enqueue editMany(indentUnit)
         return@enqueue report("请按 Esc 退出多光标后执行行操作")
     }
-    if (tab && action == LineAction.Indent && start == end) return@enqueue insertNow("\t")
+    if (tab && action == LineAction.Indent && start == end) return@enqueue insertNow(indentUnit)
     if (!loaded(start) || !loaded(end)) return@enqueue report("所选行超出当前读取范围")
     val rows = sourcePage.rows
     val a = sourcePage.index(start)
@@ -71,7 +70,7 @@ internal fun DocumentState.lines(action: LineAction, tab: Boolean = false) = enq
     val last = block.last()
     val codec = file.charset
     val text = block.map { it.text }.toMutableList()
-    val marker = when (languageOf(file.path)) {
+    val marker = when (languageId) {
         "python", "toml", "yaml", "powershell", "shellscript" -> "#"
         "sql", "lua" -> "--"
         "html", "xml", "markdown" -> "<!--"
@@ -98,8 +97,8 @@ internal fun DocumentState.lines(action: LineAction, tab: Boolean = false) = enq
             val pad = s.takeWhile { it == ' ' || it == '\t' }
             val code = s.drop(pad.length)
             text[i] = when (action) {
-                LineAction.Indent -> "    $s"
-                LineAction.Outdent -> if (s.startsWith('\t')) s.drop(1) else s.drop(s.takeWhile { it == ' ' }.length.coerceAtMost(4))
+                LineAction.Indent -> indentUnit + s
+                LineAction.Outdent -> if (s.startsWith('\t')) s.drop(1) else s.drop(s.takeWhile { it == ' ' }.length.coerceAtMost(if (indentUnit == "\t") 4 else indentUnit.length))
                 else -> when {
                     code.isEmpty() -> s
                     uncomment -> pad + code.removePrefix(marker).removePrefix(" ").let {
