@@ -188,6 +188,48 @@ internal class SkiaLines(
         return raw
     }
 
+    // Overlay marks on the existing glyph boxes. Keep tabs, wrap points and
+    // UTF-16 hit positions identical whether whitespace is visible or hidden.
+    private fun drawWhitespace(
+        canvas: Canvas, paragraph: Paragraph, text: String, origin: Float, center: Float,
+        left: Float, right: Float, lineEnd: Float? = null
+    ) {
+        val unit = min(density, size / 13f)
+        paint.color = 0xFF91A1AD.toInt()
+        paint.strokeWidth = max(1f, unit)
+        val clip = paragraph.maxIntrinsicWidth > right - left && text.all { it.code < 128 }
+        val first = if (clip) paragraph.getGlyphPositionAtCoordinate(left - origin, 0f).position - 1 else 0
+        val last = if (clip) paragraph.getGlyphPositionAtCoordinate(right - origin, 0f).position + 1 else Int.MAX_VALUE
+        var column = 0
+        for (ch in text) {
+            if (column >= last) break
+            val start = column
+            column += if (ch == '\t') 4 else 1
+            if (column <= first || ch != ' ' && ch != '\t' && ch != '\u3000' && ch != '\u00A0') continue
+            val box = paragraph.getRectsForRange(start, column, RectHeightMode.MAX, RectWidthMode.TIGHT)
+                .firstOrNull()?.rect ?: continue
+            val a = origin + box.left
+            val b = origin + box.right
+            if (b <= left || a >= right) continue
+            if (ch == '\t') {
+                val tip = b - 3 * unit
+                canvas.drawLine(a + 3 * unit, center, tip, center, paint)
+                canvas.drawLine(tip - 3 * unit, center - 3 * unit, tip, center, paint)
+                canvas.drawLine(tip - 3 * unit, center + 3 * unit, tip, center, paint)
+            } else {
+                canvas.drawCircle((a + b) / 2, center, 1.2f * unit, paint)
+            }
+        }
+        if (lineEnd != null) {
+            val x = lineEnd + 3 * unit
+            val y = center + 2 * unit
+            canvas.drawLine(x + 7 * unit, y - 6 * unit, x + 7 * unit, y, paint)
+            canvas.drawLine(x + 7 * unit, y, x, y, paint)
+            canvas.drawLine(x, y, x + 3 * unit, y - 3 * unit, paint)
+            canvas.drawLine(x, y, x + 3 * unit, y + 3 * unit, paint)
+        }
+    }
+
     fun caretXY(doc: DocumentState): Pair<Int, Int> {
         if (!doc.loaded(doc.caret)) return -1 to -1
         val i = doc.caretIndex
@@ -251,6 +293,7 @@ internal class SkiaLines(
         }
         fill(0f, 0f, left - pad, doc.height.toFloat(), 0xFFF4F7F9.toInt())
         val ready = doc.featuresReady
+        val showWhitespace = Appearance.current.showWhitespace
         val guides = ready && Appearance.current.guides
         val brackets = if (guides) doc.bracketGuides else null
         val rainbow = if (ready && Appearance.current.rainbow) doc.bracketGuides else null
@@ -379,11 +422,13 @@ internal class SkiaLines(
                 highlight(match.second)
             }
             paragraph.paint(canvas, origin, y + (h - paragraph.height) / 2)
+            var lineEnd: Float? = null
             val folded = (if (body) bodyFolds else folds)[row.end]
             if (folded != null && folded != motion?.block) {
                 val note = layout(" …  ${folded.hidden} 行 ", label = true)
                 val w = note.maxIntrinsicWidth + 4 * density
                 val x = origin + paragraph.maxIntrinsicWidth + 4 * density
+                lineEnd = x + w
                 val hit = FoldHit(folded.header, true)
                 paint.color = if (hit == hoveredFold) 0xFFBEDDF6.toInt() else 0xFFE2EDF5.toInt()
                 canvas.drawRRect(RRect.makeXYWH(x, y + density, w, h - 2 * density, 4 * density), paint)
@@ -391,6 +436,10 @@ internal class SkiaLines(
                 if (!body || motion?.expanding == true) {
                     hits.add(Target(hit, max(left - pad, x), x + w, max(pinnedBottom.toFloat(), y), clipBottom))
                 }
+            }
+            if (showWhitespace) {
+                drawWhitespace(canvas, paragraph, row.text, origin, y + h / 2, left - pad, doc.width.toFloat(),
+                    if (row.delimiter.isNotEmpty()) lineEnd ?: (origin + paragraph.maxIntrinsicWidth) else null)
             }
             for (mark in problems) if (mark.start < row.end && mark.end > row.offset) {
                 val a = x(mark.start)
@@ -475,6 +524,7 @@ internal class SkiaLines(
             val inks = if (header.offset == scope.header && header.text == scope.title) shades(header, codec) else emptyList()
             val title = layout(scope.title.expand(), shades = inks)
             title.paint(canvas, origin, y + (h - title.height) / 2)
+            if (showWhitespace) drawWhitespace(canvas, title, scope.title, origin, y + h / 2, left - pad, doc.width.toFloat())
             canvas.restore()
         }
         if (pinnedBottom > 0) fill(0f, pinnedBottom.toFloat(), doc.width.toFloat(), density, 0xFFB7CBCF.toInt())
