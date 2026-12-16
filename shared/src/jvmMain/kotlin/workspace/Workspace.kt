@@ -147,22 +147,78 @@ internal class Workspace(
                 }
                 return
             }
-            val index = previous?.let { tabs.indexOf(it) } ?: 0
+            detachTabs(items, previous)
             for (tab in items) {
                 tab.path?.let { closed.addLast(it) }
                 if (closed.size > 30) closed.removeFirst()
-                tabs.remove(tab)
                 tab.dispose()
             }
             canReopen = closed.isNotEmpty()
-            active = when {
-                tabs.isEmpty() -> null
-                previous != null && previous in tabs -> previous
-                else -> tabs[index.coerceIn(tabs.indices)]
-            }
             refocus()
         }
         advance()
+    }
+
+    private fun detachTabs(items: List<Editor>, previous: Editor?) {
+        val index = previous?.let { tabs.indexOf(it) } ?: 0
+        val removed = items.toSet()
+        val next = tabs.drop(index.coerceAtLeast(0)).firstOrNull { it !in removed }
+        tabs.removeAll(removed)
+        active = next ?: tabs.lastOrNull()
+    }
+
+    fun tabsUnder(paths: List<Path>) = tabs.filter { tab -> paths.any { tab.path?.startsWith(it) == true } }
+
+    fun moveToTrash(paths: List<Path>) {
+        val base = root ?: return
+        if (blocked || paths.isEmpty()) return
+        val affected = tabsUnder(paths)
+        if (affected.any { it.busy || it.doc.loadingEdit || it.doc.hasPendingCommands }) {
+            message("文件正在写入，请稍后重试")
+            return
+        }
+        opening?.cancel()
+        val previous = active
+        val order = tabs.toList()
+        changing = true
+        affected.forEach { it.doc.lock(true) }
+        detachTabs(affected, previous)
+        scope.launch {
+            // Keep the detached editors alive until the shell confirms each move.
+            val moved = mutableListOf<Path>()
+            var failure: String? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    require(base.toRealPath() == base) { "项目目录已改变" }
+                    for (path in paths) {
+                        require(path != base && path.normalize() == path && path.startsWith(base) &&
+                            path.parent.toRealPath() == path.parent) { "无法删除项目目录或链接目录下的文件：$path" }
+                        recycle(path)
+                        moved.add(path)
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { failure = e.message ?: "无法移到回收站" }
+            finally {
+                fun deleted(file: Path) = moved.any { file.startsWith(it) }
+                val (discard, restore) = affected.partition { tab -> tab.path?.let(::deleted) == true }
+                discard.forEach { it.dispose() }
+                if (restore.isNotEmpty()) {
+                    restore.forEach { it.doc.lock(false) }
+                    val remaining = order.filterNot { it in discard }
+                    remaining.forEachIndexed { i, tab -> if (tab in restore) tabs.add(i, tab) }
+                    if (previous != null && previous in restore) active = previous
+                    else if (active == null) active = tabs.firstOrNull()
+                }
+                closed.removeAll { deleted(it) }
+                canReopen = closed.isNotEmpty()
+                tree.forgetRemoved(moved)
+                changing = false
+                tree.refresh()
+                refocus()
+            }
+            failure?.let(::message)
+        }
     }
 
     fun chooseFolder() = chooseFolder(null)

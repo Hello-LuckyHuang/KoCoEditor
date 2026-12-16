@@ -147,7 +147,7 @@ internal class FileTree(private val ws: Workspace) {
         }
     }
 
-    private fun topLevel(): List<Path> {
+    fun topLevel(): List<Path> {
         val paths = selected
         return paths.filter { path -> generateSequence(path.parent) { it.parent }.none { it in paths } }
     }
@@ -157,10 +157,17 @@ internal class FileTree(private val ws: Workspace) {
         return if (rows.any { it.path == p && it.directory }) p else p.parent
     }
 
-    fun perform(op: Operation, name: String) {
+    fun forgetRemoved(paths: Collection<Path>) {
+        fun removed(p: Path) = paths.any { p.startsWith(it) }
+        paths.forEach(::collapse)
+        selected = selected.filterNot(::removed).toSet()
+        if (anchor?.let(::removed) == true) anchor = null
+        buffer = buffer.filterNot(::removed)
+    }
+
+    fun perform(op: Operation, name: String, paths: List<Path> = topLevel()) {
         val dir = destination() ?: return
         if (!dir.startsWith(ws.root ?: return)) return
-        val paths = topLevel()
         if (op != Operation.Trash && (name.isBlank() || name in listOf(".","..") ||
             name.any { it in "\\/:*?\"<>|" } || name.endsWith('.') || name.endsWith(' '))) {
             ws.message("请输入有效的单个文件名")
@@ -178,9 +185,7 @@ internal class FileTree(private val ws: Workspace) {
                 }
             }
             Operation.Rename -> paths.singleOrNull()?.let { p -> relocate(mapOf(p to p.resolveSibling(name)), true) }
-            Operation.Trash -> runOperation(paths, true, {
-                for (p in paths) recycle(p)
-            }) { selected = emptySet() }
+            Operation.Trash -> ws.moveToTrash(paths)
         }
     }
 
@@ -219,10 +224,10 @@ internal class FileTree(private val ws: Workspace) {
                              pairs: Map<Path,Path> = emptyMap(), done: () -> Unit) {
         if (ws.blocked) return
         val root = ws.root ?: return
-        val affected = if (moving) ws.tabs.filter { tab -> paths.any { tab.path?.startsWith(it) == true } } else emptyList()
+        val affected = if (moving) ws.tabsUnder(paths) else emptyList()
         val originals = affected.associateWith { it.doc.file }
-        if (affected.any { it.dirty || it.busy || it.doc.loadingEdit || it.doc.hasPendingCommands } || affected.isNotEmpty() && pairs.isEmpty()) {
-            ws.message("请先保存修改，删除前请关闭相关标签")
+        if (affected.any { it.dirty || it.busy || it.doc.loadingEdit || it.doc.hasPendingCommands }) {
+            ws.message("移动或重命名前，请等待编辑完成并保存相关文件")
             return
         }
         ws.changing = true
@@ -271,7 +276,7 @@ private fun copyTree(source: Path, dest: Path) {
     })
 }
 
-private fun recycle(path: Path) {
+internal fun recycle(path: Path) {
     // Pass the path as data. Never interpolate a file name into a shell program.
     val method = if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) "DeleteDirectory" else "DeleteFile"
     val program = "Add-Type -AssemblyName Microsoft.VisualBasic; try { " +

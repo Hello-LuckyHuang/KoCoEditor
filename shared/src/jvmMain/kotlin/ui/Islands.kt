@@ -141,11 +141,13 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                     }.combinedClickable(interactionSource = interaction, indication = null,
                         onClick = { ws.activate(tab) }, onDoubleClick = { ws.activate(tab); tab.pinned = true })
                     .padding(start = 10.dp, end = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FileIcon(path)
-                    if (tab.pinned) Icon("pin", Accent, Modifier.size(13.dp))
-                    Label(name + suffix, Modifier.weight(1f, fill = false),
-                        if (selected) InkColor else Muted, selected)
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(Modifier.weight(1f, fill = false).padding(end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FileIcon(path)
+                        if (tab.pinned) Icon("pin", Accent, Modifier.size(13.dp))
+                        Label(name + suffix, color = if (selected) InkColor else Muted, bold = selected)
+                    }
                     if (tab.dirty && !hover) {
                         Icon("circle", Accent, Modifier.size(20.dp).clip(CompactShape).clickable { tab.close() }.padding(5.dp))
                     } else IconButton("x", "关闭标签", compact = true, onClick = tab::close)

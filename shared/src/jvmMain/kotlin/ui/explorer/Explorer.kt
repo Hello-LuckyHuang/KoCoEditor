@@ -258,16 +258,24 @@ internal fun Explorer(ws: Workspace) {
             tree.operation?.takeUnless { it == Operation.Rename }?.let { op ->
                 val input = rememberTextFieldState()
                 val field = remember { FocusRequester() }
+                val trash = op == Operation.Trash
+                val paths = remember(op) { tree.topLevel() }
+                val affected = if (trash) ws.tabsUnder(paths) else emptyList()
+                val dirty = affected.count { it.dirty || it.doc.loadingEdit || it.doc.hasPendingCommands }
                 fun close() { tree.operation = null }
-                fun submit() { close(); tree.perform(op, input.text.toString()) }
-                DialogWindow(::close, title = op.label, state = rememberDialogState(width = 420.dp, height = 185.dp),
+                fun submit() { close(); tree.perform(op, input.text.toString(), paths) }
+                DialogWindow(::close, title = op.label, state = rememberDialogState(width = 440.dp, height = if (trash) 218.dp else 185.dp),
                     resizable = false, onPreviewKeyEvent = {
                         if (it.key == Key.Escape && it.type == KeyEventType.KeyDown) { close(); true } else false
                     }) {
                     Column(Modifier.fillMaxSize().background(Paper).padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (op == Operation.Trash) {
-                            Label("将选中的 ${tree.selected.size} 项及其内容移到回收站？", bold = true)
-                            Label(tree.selected.joinToString { it.name })
+                        if (trash) {
+                            Label("将选中的 ${paths.size} 项及其内容移到回收站？", bold = true)
+                            Label(paths.joinToString(limit = 5) { it.name })
+                            if (dirty > 0) {
+                                Label("将关闭 ${affected.size} 个标签，并丢弃其中 $dirty 个标签的未保存修改。", color = Color(0xFFA43C36))
+                            } else if (affected.isNotEmpty()) Label("将自动关闭 ${affected.size} 个相关标签。")
+                            Spacer(Modifier.weight(1f))
                         } else {
                             Label(tree.destination().toString())
                             Field(input, Modifier.fillMaxWidth().focusRequester(field), submit = ::submit)
@@ -275,7 +283,7 @@ internal fun Explorer(ws: Workspace) {
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             ButtonText("取消", onClick = ::close)
-                            ButtonText(op.label, primary = true, onClick = ::submit)
+                            ButtonText(if (dirty > 0) "丢弃修改并移到回收站" else op.label, primary = true, onClick = ::submit)
                         }
                     }
                 }
