@@ -88,13 +88,22 @@ internal class DocumentState(
     private var stopped = false
     private var lastReported = -1L
     private var lastReportTime = 0L
-    var structure by mutableStateOf(CodeStructure())
+    var featuresReady by mutableStateOf(false)
         private set
+    private var structure by mutableStateOf<CodeStructure?>(null)
     var folds by mutableStateOf(listOf<Block>())
         private set
     private var analysis: Job? = null
     private var analyzed: TextFile? = null
+    fun enableFeatures() {
+        if (stopped || featuresReady) return
+        featuresReady = true
+        analyze()
+        if (firstLine == null) resolveLines(sourcePage)
+    }
+
     private fun analyze() {
+        if (!featuresReady || stopped) return
         val snapshot = file
         val source = sourcePage
         val collapsed = folds
@@ -102,7 +111,7 @@ internal class DocumentState(
         if (entire && analyzed === snapshot) return
         analysis?.cancel()
         analyzed = snapshot
-        structure = CodeStructure()
+        structure = null
         analysis = scope.launch {
             try {
                 if (entire && snapshot.size > 131072) delay(150)
@@ -118,7 +127,7 @@ internal class DocumentState(
 
     val unitBytes get() = if (file.bom == 2) 2L else 1L
     fun match(): Pair<Long, Long>? {
-        val map = structure.pairs
+        val map = structure?.pairs ?: return null
         val pos = if (caret in map) caret else caret - unitBytes
         return map[pos]?.let { pos to it }
     }
@@ -127,10 +136,10 @@ internal class DocumentState(
         match()?.let { move(it.second, false) } ?: report("当前位置没有配对括号")
     }
 
-    fun blockAt(at: Long) = folds.firstOrNull { it.header == at } ?: structure.blocks[at]
+    fun blockAt(at: Long) = folds.firstOrNull { it.header == at } ?: structure?.blocks?.get(at)
     fun toggleFold(at: Long = caret) = enqueue {
         val header = if (loaded(at)) sourcePage.rows[sourcePage.index(at)].offset else at
-        val block = blockAt(header) ?: structure.enclosing(at, 1).lastOrNull()
+        val block = blockAt(header) ?: structure?.enclosing(at, 1)?.lastOrNull()
             ?: return@enqueue report("当前位置没有可折叠的作用域")
         folds = if (block in folds) folds - block else
             (folds.filterNot { it.header in block.body until block.end } + block).sortedBy { it.header }
@@ -148,7 +157,7 @@ internal class DocumentState(
 
     fun sticky(): List<Block> {
         if (!Appearance.current.sticky || visibleRows < 4) return emptyList()
-        val rows = structure.enclosing(offset, minOf(3, visibleRows / 4))
+        val rows = structure?.enclosing(offset, minOf(3, visibleRows / 4)) ?: return emptyList()
         val available = if (loaded(caret) && caretIndex >= top) caretIndex - top else rows.size
         return rows.filterNot { it in folds }.take(available)
     }
@@ -156,11 +165,6 @@ internal class DocumentState(
     private var numbering: Job? = null
     var firstLine by mutableStateOf(initial.firstLine)
         private set
-
-    init {
-        analyze()
-        if (firstLine == null) resolveLines(initial)
-    }
 
     private suspend fun project(source: Page, snapshot: TextFile): Page {
         while (true) {
@@ -199,7 +203,7 @@ internal class DocumentState(
         page = next
         analyze()
         firstLine = next.firstLine
-        if (firstLine == null) resolveLines(source)
+        if (featuresReady && firstLine == null) resolveLines(source)
     }
 
     private fun resolveLines(target: Page) {
@@ -583,7 +587,8 @@ internal class DocumentState(
         if (offset != lastReported && (!animating || now - lastReportTime >= 50_000_000)) {
             lastReported = offset
             lastReportTime = now
-            val percent = "%.2f".format(offset * 100.0 / max(1, file.size))
+            val hundredths = (offset * 10_000.0 / max(1, file.size)).roundToInt()
+            val percent = "${hundredths / 100}.${hundredths / 10 % 10}${hundredths % 10}"
             val selection = if (end > start) "    已选 ${end - start} B" else ""
             val column = if (loaded(caret)) "    列 ${sourcePage.rows[sourcePage.index(caret)].column(caret, file.charset) + 1}" else ""
             report("位置 $percent%    光标 $caret B$column$selection")

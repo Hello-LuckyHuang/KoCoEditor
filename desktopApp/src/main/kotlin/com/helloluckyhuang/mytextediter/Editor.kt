@@ -34,13 +34,14 @@ internal class Editor(
     var help by mutableStateOf<String?>(null)
     var code by mutableStateOf<CodeSupport?>(null)
     var prompt by mutableStateOf<Prompt?>(initial.error?.let { Prompt.Message(it) })
-    val replacement = TextFieldState()
-    val lineNumber = TextFieldState()
+    val replacement by lazy(LazyThreadSafetyMode.NONE) { TextFieldState() }
+    val lineNumber by lazy(LazyThreadSafetyMode.NONE) { TextFieldState() }
     var replacing by mutableStateOf(false)
     var jumping by mutableStateOf(false)
     private var found = -1L
     var search by mutableStateOf(false)
-    val searchField = TextFieldState()
+    private val searchInput = lazy(LazyThreadSafetyMode.NONE) { TextFieldState() }
+    val searchField by searchInput
     private val query get() = searchField.text.toString()
     var result by mutableStateOf("")
     var focus by mutableIntStateOf(0)
@@ -89,7 +90,7 @@ internal class Editor(
         if (saved) code?.sync(saved = true)
         help = null
         dirty = false
-        searchField.edit { replace(0, length, "") }
+        if (searchInput.isInitialized()) searchField.edit { replace(0, length, "") }
         previous = ""
         focus++
     }

@@ -41,6 +41,20 @@ internal class SkiaLines(
     }
     private var current: Page? = null
     private val states = arrayListOf<String?>(null)
+    // The next row needs the continuation already computed while painting
+    // this one. Reuse those tokens, including across soft wraps.
+    private var lastText: String? = null
+    private var lastPrior: String? = null
+    private lateinit var lastColors: LineColors
+    private fun colors(text: String, prior: String?): LineColors {
+        if (text != lastText || prior != lastPrior) {
+            lastColors = syntax.line(text, prior)
+            lastText = text
+            lastPrior = prior
+        }
+        return lastColors
+    }
+
     private fun prior(page: Page, index: Int): String? {
         if (!syntax.active || syntax.language in simple) return null
         if (current !== page) {
@@ -49,7 +63,7 @@ internal class SkiaLines(
             states.add(null)
         }
         while (states.size <= index) {
-            states.add(syntax.line(page.rows[states.lastIndex].text, states.last()).continuation)
+            states.add(colors(page.rows[states.lastIndex].text.expand(), states.last()).continuation)
         }
         return states[index]
     }
@@ -65,7 +79,7 @@ internal class SkiaLines(
                     builder.popStyle()
                 } else {
                     var at = 0
-                    if (syntax.active) for (span in syntax.line(source, prior).spans) {
+                    if (syntax.active) for (span in colors(source, prior).spans) {
                         val from = max(0, span.start - start)
                         val to = min(value.length, span.end - start)
                         if (to <= from) continue
@@ -141,9 +155,11 @@ internal class SkiaLines(
             canvas.drawRect(Rect.makeXYWH(x, y, w, height), paint)
         }
         fill(0f, 0f, left - pad, doc.height.toFloat(), 0xFFF4F7F9.toInt())
-        val spaceWidth = layout(" ").maxIntrinsicWidth
-        val match = doc.match()
-        val folds = doc.folds.associateBy { it.body }
+        val ready = doc.featuresReady
+        val guides = ready && Appearance.current.guides
+        val spaceWidth = if (guides) layout(" ").maxIntrinsicWidth else 0f
+        val match = if (ready) doc.match() else null
+        val folds = if (doc.folds.isEmpty()) emptyMap() else doc.folds.associateBy { it.body }
         fun advance(row: Row): Long = if (row.delimiter.isEmpty()) 0L else 1L + (folds[row.end]?.hidden ?: 0)
         var number = doc.firstLine?.let { first ->
             var n = first
@@ -164,7 +180,7 @@ internal class SkiaLines(
                 tag.paint(canvas, left - 3 * pad - tag.maxIntrinsicWidth, y + (h - tag.height) / 2)
             }
             if (number != null) number += advance(row)
-            val block = doc.blockAt(row.offset)
+            val block = if (ready) doc.blockAt(row.offset) else null
             if (block != null) {
                 val icon = layout(if (block in doc.folds) "▸" else "▾", label = true)
                 icon.paint(canvas, left - 2.45f * pad, y + (h - icon.height) / 2)
@@ -185,7 +201,7 @@ internal class SkiaLines(
                 val to = x(doc.end) + if (doc.end >= row.end && row.delimiter.isNotEmpty()) cell else 0
                 fill(from, y, max(1f, to - from), h, 0xFFBADDF8.toInt())
             }
-            if (Appearance.current.guides && !row.continued) {
+            if (guides && !row.continued) {
                 var spaces = 0
                 for (c in row.text) {
                     if (c != ' ' && c != '\t') break
@@ -229,7 +245,7 @@ internal class SkiaLines(
             }
             canvas.restore()
         }
-        val pinned = doc.sticky()
+        val pinned = if (ready) doc.sticky() else emptyList()
         pinned.forEachIndexed { i, scope ->
             val y = i * h
             fill(0f, y, doc.width.toFloat(), h, 0xFFF0F6F7.toInt())

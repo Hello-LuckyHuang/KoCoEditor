@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.ui.unit.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlin.math.*
 
@@ -75,6 +76,14 @@ private fun InputSession(doc: DocumentState, lines: SkiaLines, focus: FocusReque
 @Suppress("DEPRECATION")
 internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTrace?) {
     val doc = editor.doc
+    // A frame callback alone can run before the initial draw. Wait for the
+    // actual highlighted document, then let the window finish that frame.
+    val firstPaint = remember(doc) { CompletableDeferred<Unit>() }
+    LaunchedEffect(doc) {
+        firstPaint.await()
+        withFrameNanos {}
+        doc.enableFeatures()
+    }
     val density = LocalDensity.current
     val size = with(density) { editor.zoom.sp.toPx() }
     val syntax = remember(editor.path, editor.keywords) { Syntax(languageOf(editor.path), editor.keywords) }
@@ -136,6 +145,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                     if (doc.uses(lines)) {
                         drawIntoCanvas { lines.draw(it.skiaCanvas, doc, active && visible, editor.code?.problems.orEmpty()) }
                         trace?.painted(false)
+                        if (!firstPaint.isCompleted) firstPaint.complete(Unit)
                     }
                 }
                 InputSession(doc, lines, focus) { active = it }

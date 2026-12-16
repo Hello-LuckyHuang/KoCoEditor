@@ -124,53 +124,56 @@ internal fun CompletionPopup(client: CodeSupport, offset: IntOffset) {
 @Composable
 private fun Menus(e: Editor) {
     var open by remember { mutableStateOf("") }
-    val commands = remember(e, e.doc) {
-        listOf(
-            "文件" to listOf(
-                Command("新建窗口", "Ctrl+N") { e.action(Action.New) },
-                Command("打开…", "Ctrl+O") { e.action(Action.Open) },
-                Command("保存", "Ctrl+S") { e.save() },
-                Command("另存为…", "Ctrl+Shift+S") { e.save(true) },
-                Command("关闭窗口", "Ctrl+W", e::close)
-            ),
-            "编辑" to editCommands(e),
-            "行" to listOf(
-                Command("增加缩进", "Tab") { e.doc.lines(LineAction.Indent) },
-                Command("减少缩进", "Shift+Tab") { e.doc.lines(LineAction.Outdent) },
-                Command("切换行注释", "Ctrl+/") { e.doc.lines(LineAction.Comment) },
-                Command("复制到下一行", "Ctrl+D") { e.doc.lines(LineAction.Duplicate) },
-                Command("删除行", "Ctrl+Shift+L") { e.doc.lines(LineAction.Delete) },
-                Command("向上移动", "Alt+↑") { e.doc.lines(LineAction.Up) },
-                Command("向下移动", "Alt+↓") { e.doc.lines(LineAction.Down) }
-            ),
-            "查看" to listOf(
-                Command("转到配对括号", "Ctrl+\\") { e.doc.jumpPair() },
-                Command("折叠或展开作用域", "Ctrl+Shift+-") { e.doc.toggleFold() },
-                Command("全部展开", "Ctrl+Shift+U") { e.doc.unfold() },
-                Command("放大", "Ctrl++") { e.action(Action.Larger) },
-                Command("缩小", "Ctrl+-") { e.action(Action.Smaller) },
-                Command("恢复默认字号", "Ctrl+0", e::resetZoom),
-                Command("设置…", "Ctrl+,") { e.action(Action.Settings) }
-            ),
-            "代码" to listOf(
-                Command("关键词高亮…", "Ctrl+Shift+K") { e.configure(false) },
-                Command("代码补全", "Ctrl+J") { e.language(Feature.COMPLETE) },
-                Command("查看说明", "F1") { e.language(Feature.HOVER) },
-                Command("转到定义", "F12") { e.language(Feature.DEFINITION) },
-                Command("下一条诊断", "F8") { e.language(problem = true) },
-                Command("启动或重启语言服务") { e.stopServer(); e.language() },
-                Command("停止语言服务", run = e::stopServer),
-                Command("语言服务器配置…") { e.configure(true) }
-            )
-        )
-    }
     val offset = with(androidx.compose.ui.platform.LocalDensity.current) { 27.dp.roundToPx() }
     Row(Modifier.fillMaxWidth().background(Color.White).padding(start = 3.dp)) {
-        for ((name, entries) in commands) Box {
+        for (name in listOf("文件", "编辑", "行", "查看", "代码")) Box {
             ButtonText(name, open == name) { if (!e.busy) open = name }
-            if (open == name) CommandPopup(IntOffset(0, offset), entries) { open = ""; e.focus++ }
+            if (open == name) {
+                val entries = remember(name, e.doc) { menuCommands(e, name) }
+                CommandPopup(IntOffset(0, offset), entries) { open = ""; e.focus++ }
+            }
         }
     }
+}
+
+private fun menuCommands(e: Editor, name: String): List<Command> = when (name) {
+    "文件" -> listOf(
+        Command("新建窗口", "Ctrl+N") { e.action(Action.New) },
+        Command("打开…", "Ctrl+O") { e.action(Action.Open) },
+        Command("保存", "Ctrl+S") { e.save() },
+        Command("另存为…", "Ctrl+Shift+S") { e.save(true) },
+        Command("关闭窗口", "Ctrl+W", e::close)
+    )
+    "编辑" -> editCommands(e)
+    "行" -> listOf(
+        Command("增加缩进", "Tab") { e.doc.lines(LineAction.Indent) },
+        Command("减少缩进", "Shift+Tab") { e.doc.lines(LineAction.Outdent) },
+        Command("切换行注释", "Ctrl+/") { e.doc.lines(LineAction.Comment) },
+        Command("复制到下一行", "Ctrl+D") { e.doc.lines(LineAction.Duplicate) },
+        Command("删除行", "Ctrl+Shift+L") { e.doc.lines(LineAction.Delete) },
+        Command("向上移动", "Alt+↑") { e.doc.lines(LineAction.Up) },
+        Command("向下移动", "Alt+↓") { e.doc.lines(LineAction.Down) }
+    )
+    "查看" -> listOf(
+        Command("转到配对括号", "Ctrl+\\") { e.doc.jumpPair() },
+        Command("折叠或展开作用域", "Ctrl+Shift+-") { e.doc.toggleFold() },
+        Command("全部展开", "Ctrl+Shift+U") { e.doc.unfold() },
+        Command("放大", "Ctrl++") { e.action(Action.Larger) },
+        Command("缩小", "Ctrl+-") { e.action(Action.Smaller) },
+        Command("恢复默认字号", "Ctrl+0", e::resetZoom),
+        Command("设置…", "Ctrl+,") { e.action(Action.Settings) }
+    )
+    "代码" -> listOf(
+        Command("关键词高亮…", "Ctrl+Shift+K") { e.configure(false) },
+        Command("代码补全", "Ctrl+J") { e.language(Feature.COMPLETE) },
+        Command("查看说明", "F1") { e.language(Feature.HOVER) },
+        Command("转到定义", "F12") { e.language(Feature.DEFINITION) },
+        Command("下一条诊断", "F8") { e.language(problem = true) },
+        Command("启动或重启语言服务") { e.stopServer(); e.language() },
+        Command("停止语言服务", run = e::stopServer),
+        Command("语言服务器配置…") { e.configure(true) }
+    )
+    else -> emptyList()
 }
 
 @Composable
@@ -200,7 +203,16 @@ private fun Status(e: Editor) {
     val file = e.doc.file
     val path = file.path
     val language = languageOf(path)
-    val size = remember(file.size) { "%,d B".format(file.size) }
+    val size = remember(file.size) {
+        val digits = file.size.toString()
+        buildString {
+            for (i in digits.indices) {
+                if (i > 0 && (digits.length - i) % 3 == 0) append(',')
+                append(digits[i])
+            }
+            append(" B")
+        }
+    }
     Row(Modifier.fillMaxWidth().height(26.dp).background(Color(0xFFEDF3F5)).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         Label(e.status, Modifier.weight(1f))

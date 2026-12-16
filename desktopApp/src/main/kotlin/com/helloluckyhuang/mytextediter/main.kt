@@ -62,6 +62,8 @@ private class Tab(val initial: Loaded, val trace: StartupTrace? = null)
 fun main(args: Array<String>) {
     val trace = StartupTrace.fromEnvironment()
     val read = java.util.concurrent.CompletableFuture.supplyAsync {
+        // Read persisted display settings alongside native library startup.
+        Appearance.current
         try { loadDocument(args.firstOrNull()?.let { Path.of(it) }) }
         catch (e: Exception) { loadDocument(null).copy(error = e.message ?: "无法打开文件") }
     }

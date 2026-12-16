@@ -93,7 +93,9 @@ class TextFile private constructor(
             val path = input.toRealPath()
             val stamp = path.stamp()
             val head = FileChannel.open(path).use {
-                it.bytes(0, minOf(stamp.size, ENCODING_SAMPLE.toLong()).toInt())
+                // Lossless GBK detection needs the whole sample. Otherwise only
+                // the BOM is needed before reading the first document window.
+                it.bytes(0, if (stamp.size <= ENCODING_SAMPLE) stamp.size.toInt() else 3)
             }
             val (charset, skip) = when {
                 head.size >= 3 && head[0] == (-17).toByte() && head[1] == (-69).toByte() && head[2] == (-65).toByte() ->

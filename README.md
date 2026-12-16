@@ -4,6 +4,8 @@ Windows x64 桌面文本编辑器。项目用 Kotlin、Compose Desktop 和 Skia�
 
 ## 编辑器结构
 
+主窗口首帧直接绘制可编辑正文、行号和本地关键词高亮。正文绘制完成并进入下一帧后，才启动后台括号匹配与作用域分析，并启用折叠标记、缩进引导线和作用域吸顶。菜单命令和查找输入框按需创建，语言服务仍由用户触发。下方历史冷启动数据来自改动前的版本。
+
 - `main.kt` 和 `EditorWindow.kt` 用 Compose Desktop 实现窗口、菜单、工具栏、查找、补全、状态栏。`Dialogs.kt` 和 `Settings.kt` 用 Compose 实现文件选择、覆盖确认和设置。Compose Desktop JVM 在底层使用 AWT 窗口和 Skiko 桥接，应用源码不直接调用 AWT 或 Swing 控件。
 - `UnifiedTextBox.kt` 统一处理鼠标、键盘、输入法、滚轮和滚动条。光标处的 Compose `BasicTextField` 只保存输入法正在组合的内容。确认输入后写入唯一的文档模型。文件大小、行数和行长均不会切换编辑器。
 - `SkiaLines.kt` 在 Compose Canvas 中使用 Skia Paragraph 绘制当前视口的正文、高亮、选区、光标、诊断和行号。鼠标命中和光标定位复用相同的段落排版结果。缓存最多 512 个段落，默认使用 Skia 软件渲染。
