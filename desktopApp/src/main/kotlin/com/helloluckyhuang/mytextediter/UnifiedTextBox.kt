@@ -27,10 +27,10 @@ import kotlin.math.*
 private fun DocumentState.editKey(event: KeyEvent): Boolean {
     if (event.type != KeyEventType.KeyDown || event.isAltPressed || locked) return false
     when (event.key) {
-        Key.Backspace -> erase(true)
-        Key.Delete -> erase(false)
+        Key.Backspace -> erase(true, event.isCtrlPressed)
+        Key.Delete -> erase(false, event.isCtrlPressed)
         Key.Tab -> lines(if (event.isShiftPressed) LineAction.Outdent else LineAction.Indent, tab = true)
-        Key.Enter, Key.NumPadEnter -> newLine()
+        Key.Enter, Key.NumPadEnter -> if (event.isCtrlPressed) insertLine(event.isShiftPressed) else newLine()
         Key.DirectionLeft, Key.DirectionRight, Key.DirectionUp, Key.DirectionDown,
         Key.MoveHome, Key.MoveEnd, Key.PageUp, Key.PageDown -> navigate(event.key, event.isShiftPressed, event.isCtrlPressed)
         else -> return false

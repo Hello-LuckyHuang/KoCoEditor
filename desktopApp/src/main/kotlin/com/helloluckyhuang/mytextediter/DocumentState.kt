@@ -400,6 +400,12 @@ internal class DocumentState(
         move(at, extend, false, column == row.text.length)
     }
 
+    fun selectCurrentLine() = enqueue {
+        atCaret { _, _ -> selectLine(sourcePage.rows[sourcePage.index(caret)]) }
+    }
+
+    fun clearSelection() = enqueue { if (start != end) move(caret, false) }
+
     private fun selectLine(row: Row) {
         fun selectBounds(from: Long, to: Long) {
             // Keep the active end on the selected row, even at a fold boundary.
@@ -600,21 +606,18 @@ internal class DocumentState(
     }
 
     private fun adjacent(row: Row, i: Int, backwards: Boolean, word: Boolean = false): Long {
+        val logical = sourcePage.rows[sourcePage.index(caret)]
         val col = row.column(caret, file.charset)
-        if (backwards && col == 0) {
+        if (backwards && col == 0 && caret == logical.offset) {
             val prev = page.rows.getOrNull(i - 1) ?: return caret
             if (!prev.editable) { invalidRow(); return caret }
             val end = if (!row.continued || prev.text.isEmpty()) prev.text.length
-                else prev.text.offsetByCodePoints(prev.text.length, -1)
+                else prev.text.adjacentBoundary(prev.text.length, true, word)
             return prev.atColumn(end, file.charset)
         }
         if (!backwards && col == row.text.length) return row.end
-        val next = if (word) {
-            val words = java.text.BreakIterator.getWordInstance()
-            words.setText(row.text)
-            if (backwards) words.preceding(col) else words.following(col)
-        } else row.text.offsetByCodePoints(col, if (backwards) -1 else 1)
-        return row.atColumn(next, file.charset)
+        val at = logical.column(caret, file.charset)
+        return logical.atColumn(logical.text.adjacentBoundary(at, backwards, word), file.charset)
     }
 
     internal fun navigate(key: Key, extend: Boolean, ctrl: Boolean, steps: Int = 1) = enqueue {
@@ -627,7 +630,11 @@ internal class DocumentState(
             val i = caretIndex
             val row = page.rows[i]
             val to = when (key) {
-                Key.MoveHome -> row.offset
+                Key.MoveHome -> {
+                    val indent = row.text.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+                    val first = row.atColumn(indent, file.charset)
+                    if (caret == first) row.offset else first
+                }
                 Key.MoveEnd -> row.atColumn(row.text.length, file.charset)
                 Key.DirectionLeft -> if (!extend && start < end) start else adjacent(current, index, true, ctrl)
                 Key.DirectionRight -> if (!extend && start < end) end else {
@@ -722,7 +729,7 @@ internal class DocumentState(
         else atCaret { _, _ -> replace(caret, caret, normalized) }
     }
 
-    fun erase(backwards: Boolean) = enqueue {
+    fun erase(backwards: Boolean, word: Boolean = false) = enqueue {
         if (start < end) replace(start, end, "")
         else atCaret { row, i ->
             val col = row.column(caret, file.charset)
@@ -735,7 +742,7 @@ internal class DocumentState(
                 readCaret(caret, foldState.without(boundary))
                 return@atCaret
             }
-            if (Appearance.current.pairs && backwards) {
+            if (!word && Appearance.current.pairs && backwards) {
                 val original = sourcePage.rows[sourcePage.index(caret)]
                 val at = original.column(caret, file.charset)
                 val before = original.text.getOrNull(at - 1)
@@ -746,41 +753,61 @@ internal class DocumentState(
                     return@atCaret
                 }
             }
-            val other = adjacent(row, i, backwards)
+            val other = adjacent(row, i, backwards, word)
             replace(min(caret, other), max(caret, other), "")
         }
     }
 
     fun copySelection() = clipboard(false)
     fun cut() = clipboard(true)
-    private fun clipboard(cut: Boolean) = enqueue {
-        if (start == end) return@enqueue
-        if (end - start > 32L * 1024 * 1024) {
-            report("所选内容超过 32 MiB，无法放入剪贴板")
-            return@enqueue
-        }
+    internal fun <T> readForEdit(read: suspend (TextFile) -> T, apply: (T) -> Unit) {
         val before = state()
-        val from = start
-        val to = end
         loadingEdit = true
         editingJob = scope.launch {
             try {
-                val value = withContext(Dispatchers.IO) { before.file.selectedText(from, to) }
-                writeClipboard(value)
+                val result = withContext(Dispatchers.IO) { read(before.file) }
                 loadingEdit = false
-                if (cut && !stopped && state() == before) replace(from, to, "")
+                if (!stopped && state() == before) apply(result)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 loadingEdit = false
-                report(e.message ?: "复制失败")
+                report(e.message ?: "编辑失败")
             }
             drain()
         }
     }
 
+    private var copiedLine: String? = null
+
+    private fun clipboard(cut: Boolean) = enqueue {
+        val whole = start == end
+        val a = start
+        val b = end
+        readForEdit({ snapshot ->
+            val (from, to) = if (whole) snapshot.boundsAt(a) else a to b
+            require(to - from <= 32L * 1024 * 1024) { "所选内容超过 32 MiB，无法放入剪贴板" }
+            val value = snapshot.selectedText(from, to)
+            val final = whole && !value.endsWith('\n') && !value.endsWith('\r')
+            val left = if (cut && final) snapshot.beforeDelimiter(from) else from
+            Triple(left, to, if (final) value + eol else value)
+        }) { (from, to, value) ->
+            writeClipboard(value)
+            copiedLine = if (whole) value else null
+            if (cut) replace(from, to, "")
+        }
+    }
+
     fun paste() = enqueue {
-        try { readClipboard()?.let { insertNow(it) } } catch (_: Exception) { report("无法读取剪贴板") }
+        try {
+            val value = readClipboard() ?: return@enqueue
+            if (start == end && copiedLine == value) {
+                val at = caret
+                readForEdit({ it.boundsAt(at).first }) { from ->
+                    replace(from, from, value, at + value.toByteArray(file.charset).size)
+                }
+            } else insertNow(value)
+        } catch (_: Exception) { report("无法读取剪贴板") }
     }
 
     fun replaceRange(from: Long, to: Long, value: String) = enqueue { replace(from, to, value) }

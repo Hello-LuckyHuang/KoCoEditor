@@ -71,6 +71,7 @@ internal fun editCommands(e: Editor): List<Command> = listOf(
     Command("剪切", "Ctrl+X", e.doc::cut), Command("复制", "Ctrl+C", e.doc::copySelection),
     Command("粘贴", "Ctrl+V", e.doc::paste), Command("全选", "Ctrl+A", e.doc::selectAll),
     Command("查找…", "Ctrl+F") { e.action(Action.Find) }, Command("查找下一处", "F3", e::find),
+    Command("查找上一处", "Shift+F3") { e.find(true) },
     Command("替换…", "Ctrl+H") { e.searchMode(replace = true) },
     Command("转到行…", "Ctrl+G") { e.searchMode(line = true) }
 )
@@ -126,7 +127,7 @@ private fun Menus(e: Editor) {
     var open by remember { mutableStateOf("") }
     val offset = with(androidx.compose.ui.platform.LocalDensity.current) { 27.dp.roundToPx() }
     Row(Modifier.fillMaxWidth().background(Color.White).padding(start = 3.dp)) {
-        for (name in listOf("文件", "编辑", "行", "查看", "代码")) Box {
+        for (name in listOf("文件", "编辑", "行", "转换", "查看", "代码")) Box {
             ButtonText(name, open == name) { if (!e.busy) open = name }
             if (open == name) {
                 val entries = remember(name, e.doc) { menuCommands(e, name) }
@@ -146,14 +147,22 @@ private fun menuCommands(e: Editor, name: String): List<Command> = when (name) {
     )
     "编辑" -> editCommands(e)
     "行" -> listOf(
+        Command("选择整行", "Ctrl+L") { e.doc.selectCurrentLine() },
+        Command("在上方插入行", "Ctrl+Shift+Enter") { e.doc.insertLine(true) },
+        Command("在下方插入行", "Ctrl+Enter") { e.doc.insertLine(false) },
         Command("增加缩进", "Tab") { e.doc.lines(LineAction.Indent) },
         Command("减少缩进", "Shift+Tab") { e.doc.lines(LineAction.Outdent) },
         Command("切换行注释", "Ctrl+/") { e.doc.lines(LineAction.Comment) },
+        Command("切换块注释", "Shift+Alt+A") { e.doc.transform(Transform.Block) },
+        Command("复制到上一行", "Shift+Alt+↑") { e.doc.lines(LineAction.CopyUp) },
         Command("复制到下一行", "Ctrl+D") { e.doc.lines(LineAction.Duplicate) },
         Command("删除行", "Ctrl+Shift+L") { e.doc.lines(LineAction.Delete) },
         Command("向上移动", "Alt+↑") { e.doc.lines(LineAction.Up) },
         Command("向下移动", "Alt+↓") { e.doc.lines(LineAction.Down) }
     )
+    "转换" -> Transform.entries.filter { it != Transform.Block }.map { action ->
+        Command(action.label) { e.doc.transform(action) }
+    }
     "查看" -> listOf(
         Command("转到配对括号", "Ctrl+\\") { e.doc.jumpPair() },
         Command("折叠或展开作用域", "Ctrl+Shift+-") { e.doc.toggleFold() },

@@ -13,7 +13,7 @@ internal class IndentGuides(val source: Page, python: Boolean, val brackets: Bra
         if (!row.continued) for (c in row.text) {
             when (c) {
                 ' ' -> width++
-                '\t' -> width += 4
+                '\t' -> width += tabAdvance(width)
                 else -> return@IntArray width
             }
         }

@@ -75,23 +75,15 @@ internal data class WrapLayout(val family: String, val size: Float, val width: I
 
     private fun breaks(text: String, layout: TextLayout): IntArray {
         synchronized(cache) { cache[text]?.let { return it } }
-        val expanded = text.replace("\t", "    ")
+        val map = DisplayColumns(text)
+        val expanded = map.text
         val p = layout.paragraph(expanded, width.toFloat())
         val result = try {
             val cuts = ArrayList<Int>()
-            var raw = 0
-            var display = 0
+            val boundaries = if (text.any { it.code >= 128 }) text.characters() else null
             for (line in p.lineMetrics) {
-                val start = line.startIndex
-                while (display < start && raw < text.length) {
-                    display += if (text[raw] == '\t') 4 else 1
-                    raw++
-                }
-                // A tab is a single editable character even if the four spaces
-                // displaying it cross a wrap point.
-                val cut = if (display > start) raw - 1 else raw
-                if (cut in 1 until text.length && !text[cut].isLowSurrogate() && cuts.lastOrNull() != cut)
-                    cuts.add(cut)
+                val cut = text.graphemeFloor(map.raw(line.startIndex, nearest = false), boundaries)
+                if (cut in 1 until text.length && cuts.lastOrNull() != cut) cuts.add(cut)
             }
             cuts.toIntArray()
         } finally { p.close() }
@@ -111,16 +103,18 @@ internal data class WrapLayout(val family: String, val size: Float, val width: I
                     continue
                 }
                 val cuts = breaks(row.text, layout)
+                var tabOffset = 0
                 var from = 0
                 var offset = row.offset
                 for (cut in cuts) {
                     val segment = row.text.substring(from, cut)
                     val end = offset + segment.toByteArray(codec).size
-                    rows.add(Row(offset, end, segment, row.continued || from > 0, "", true))
+                    rows.add(Row(offset, end, segment, row.continued || from > 0, "", true, tabOffset))
+                    tabOffset = segment.visualEnd(tabOffset) % TAB_SIZE
                     from = cut
                     offset = end
                 }
-                rows.add(if (from == 0) row else row.copy(offset = offset, text = row.text.substring(from), continued = true))
+                rows.add(if (from == 0) row else row.copy(offset = offset, text = row.text.substring(from), continued = true, tabOffset = tabOffset))
             }
         }
         return if (rows.size == source.rows.size) source else Page(rows, anchor, source.firstLine)

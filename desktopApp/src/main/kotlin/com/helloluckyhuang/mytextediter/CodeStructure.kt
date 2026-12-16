@@ -88,7 +88,7 @@ internal class CodeStructure(private val entire: Boolean) {
                 var indent = 0
                 for (ch in text) {
                     if (ch != ' ' && ch != '\t') break
-                    indent += if (ch == '\t') 4 else 1
+                    indent += if (ch == '\t') tabAdvance(indent) else 1
                 }
                 if (lang == "python" && text.isNotBlank() && !text.trimStart().startsWith('#')) {
                     finishIndent(indent, offset)

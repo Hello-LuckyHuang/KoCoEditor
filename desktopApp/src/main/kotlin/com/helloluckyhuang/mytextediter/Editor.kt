@@ -168,6 +168,16 @@ internal class Editor(
 
     fun searchMode(replace: Boolean = false, line: Boolean = false) {
         searchJob?.cancel()
+        if (!line && doc.start < doc.end && doc.end - doc.start <= 4096 && doc.loaded(doc.start)) {
+            val row = doc.sourcePage.let { it.rows[it.index(doc.start)] }
+            if (row.editable && doc.end <= row.atColumn(row.text.length, doc.file.charset)) {
+                val selected = row.text.substring(row.column(doc.start, doc.file.charset), row.column(doc.end, doc.file.charset))
+                searchField.edit {
+                    replace(0, length, selected)
+                    selection = androidx.compose.ui.text.TextRange(0, length)
+                }
+            }
+        }
         replacing = replace
         jumping = line
         search = true
@@ -248,21 +258,29 @@ internal class Editor(
         focus++
     }
 
-    fun find() {
+    fun find() = find(false)
+
+    fun find(backwards: Boolean) {
         if (jumping && search) return jump()
         if (!search || query.isEmpty()) return action(Action.Find)
         searchJob?.cancel()
         val term = query
         val file = doc.file
-        val from = if (term == previous) next else doc.offset
+        val from = if (backwards) doc.start else doc.end
         result = "查找中…"
         searchJob = scope.launch {
             try {
-                val pos = withContext(Dispatchers.IO) { file.find(term, from) { !isActive } }
+                val pos = withContext(Dispatchers.IO) {
+                    if (backwards) file.findPrevious(term, from) { !isActive }
+                        ?: if (from < file.size && isActive) file.findPrevious(term, file.size) { !isActive } else null
+                    else file.find(term, from) { !isActive }
+                        ?: if (from > file.bom && isActive) file.find(term, file.bom.toLong()) { !isActive } else null
+                }
                 if (file !== doc.file || term != query) return@launch
                 previous = term
                 if (pos == null) {
-                    result = "已到末尾，再按 F3 从头查找"
+                    result = "未找到匹配项"
+                    found = -1L
                     next = 0
                 } else {
                     found = pos
@@ -335,8 +353,9 @@ internal class Editor(
         }
         if (editing && event.isAltPressed && !event.isCtrlPressed) {
             when (key) {
-                Key.DirectionUp -> doc.lines(LineAction.Up)
-                Key.DirectionDown -> doc.lines(LineAction.Down)
+                Key.DirectionUp -> doc.lines(if (shift) LineAction.CopyUp else LineAction.Up)
+                Key.DirectionDown -> doc.lines(if (shift) LineAction.Duplicate else LineAction.Down)
+                Key.A -> if (shift) doc.transform(Transform.Block) else return false
                 else -> return false
             }
             return true
@@ -359,7 +378,7 @@ internal class Editor(
             else -> if (!editing) return false else when (key) {
                 Key.Slash -> doc.lines(LineAction.Comment)
                 Key.D -> doc.lines(LineAction.Duplicate)
-                Key.L -> if (shift) doc.lines(LineAction.Delete) else return false
+                Key.L -> if (shift) doc.lines(LineAction.Delete) else doc.selectCurrentLine()
                 Key.Backslash -> doc.jumpPair()
                 Key.A -> doc.selectAll()
                 Key.X -> doc.cut()
@@ -370,11 +389,11 @@ internal class Editor(
                 else -> return false
             }
         } else when (key) {
-            Key.F3 -> find()
+            Key.F3 -> find(shift)
             Key.F1 -> language(Feature.HOVER)
             Key.F8 -> language(problem = true)
             Key.F12 -> language(Feature.DEFINITION)
-            Key.Escape -> if (help != null) help = null else hideSearch()
+            Key.Escape -> if (help != null) help = null else if (editing && !search) doc.clearSelection() else hideSearch()
             else -> return false
         }
         return true

@@ -51,7 +51,7 @@ internal fun DocumentState.newLine() = enqueue {
     replace(start, end, before + after, start + before.toByteArray(file.charset).size)
 }
 
-internal enum class LineAction { Indent, Outdent, Comment, Duplicate, Delete, Up, Down }
+internal enum class LineAction { Indent, Outdent, Comment, CopyUp, Duplicate, Delete, Up, Down }
 
 internal fun DocumentState.lines(action: LineAction, tab: Boolean = false) = enqueue {
     if (tab && action == LineAction.Indent && start == end) return@enqueue insertNow("\t")
@@ -82,11 +82,12 @@ internal fun DocumentState.lines(action: LineAction, tab: Boolean = false) = enq
                 first.offset - rows[lo-1].delimiter.toByteArray(codec).size else first.offset
             return@enqueue replace(from, last.end, "")
         }
-        LineAction.Duplicate -> {
+        LineAction.CopyUp, LineAction.Duplicate -> {
             val copy = block.joinToString("") { it.text + it.delimiter }
             val sep = if (last.delimiter.isEmpty()) eol else ""
-            val offset = last.end + sep.toByteArray(codec).size
-            return@enqueue replace(last.end, last.end, sep + copy, offset + (caret - first.offset))
+            val shift = if (action == LineAction.CopyUp) 0L else last.end + sep.toByteArray(codec).size - first.offset
+            val anchor = if (caret == start) end else start
+            return@enqueue replace(last.end, last.end, sep + copy, caret + shift, anchor + shift)
         }
         LineAction.Up -> text.add(text.removeAt(0))
         LineAction.Down -> text.add(0, text.removeAt(text.lastIndex))
@@ -118,4 +119,16 @@ internal fun DocumentState.lines(action: LineAction, tab: Boolean = false) = enq
         at + text[left].take(col).toByteArray(codec).size
     } else at + parts.subList(left, right + 1).sumOf { it.toByteArray(codec).size }
     replace(first.offset, last.end, parts.joinToString(""), to, if (start == end) to else at)
+}
+
+internal fun DocumentState.insertLine(above: Boolean) = enqueue {
+    atCaret { _, _ ->
+        val row = sourcePage.rows[sourcePage.index(caret)]
+        if (row.continued || row.delimiter.isEmpty() && row.end != file.size)
+            return@atCaret report("当前行过长，无法自动插行")
+        val indent = row.text.takeWhile { it == ' ' || it == '\t' }
+        val at = if (above) row.offset else row.atColumn(row.text.length, file.charset)
+        if (above) replace(at, at, indent + eol, at + indent.toByteArray(file.charset).size)
+        else replace(at, at, eol + indent)
+    }
 }

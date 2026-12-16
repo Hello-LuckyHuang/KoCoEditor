@@ -50,12 +50,11 @@ internal class SkiaLines(
         val result = ArrayList<Shade>()
         var byte = row.offset
         var i = 0
-        var extra = 0
+        val mapping = columns(row)
         for ((pos, token) in tree.tokens.subMap(row.offset, row.end)) {
             while (byte < pos && i < row.text.length) {
                 val cp = row.text.codePointAt(i)
                 val count = Character.charCount(cp)
-                if (cp == 9) extra += 3
                 byte += when {
                     codec == Charsets.UTF_16LE || codec == Charsets.UTF_16BE -> 2 * count
                     cp < 128 -> 1
@@ -66,7 +65,7 @@ internal class SkiaLines(
                 }
                 i += count
             }
-            if (i < row.text.length && byte == pos) result.add(Shade(i + extra, palette[token.depth % palette.size]))
+            if (i < row.text.length && byte == pos) result.add(Shade(mapping.display(i), palette[token.depth % palette.size]))
         }
         coloredRows[row] = result
         return result
@@ -107,7 +106,7 @@ internal class SkiaLines(
             states.add(null)
         }
         while (states.size <= index) {
-            states.add(colors(page.rows[states.lastIndex].text.expand(), states.last()).continuation)
+            states.add(colors(columns(page.rows[states.lastIndex]).text, states.last()).continuation)
         }
         return states[index]
     }
@@ -153,47 +152,40 @@ internal class SkiaLines(
 
     val lineHeight = max(1, ceil(max(size * 1.5f, layout("Ag汉").height)).toInt())
     val cell = ceil(max(layout("0").maxIntrinsicWidth, layout("W").maxIntrinsicWidth)).toInt().coerceAtLeast(1)
-    private fun String.expand() = replace("\t", "    ")
-    private fun String.expandedIndex(i: Int): Int {
-        if ('\t' !in this) return i
-        var n = i
-        for (k in 0 until i) if (this[k] == '\t') n += 3
-        return n
+    private val columnCache = java.util.IdentityHashMap<Row, DisplayColumns>()
+    private fun columns(row: Row): DisplayColumns {
+        if (columnCache.size >= 1024) columnCache.clear()
+        return columnCache.getOrPut(row) { DisplayColumns(row.text, row.tabOffset) }
     }
 
-    private fun Paragraph.edge(text: String, column: Int): Int {
-        if (column <= 0) return 0
-        if (column >= text.length) return maxIntrinsicWidth.roundToInt()
-        val i = text.expandedIndex(column)
+    private fun Paragraph.edge(text: String, i: Int): Int {
+        if (i <= 0) return 0
+        if (i >= text.length) return maxIntrinsicWidth.roundToInt()
         return getRectsForRange(0, i, RectHeightMode.MAX, RectWidthMode.TIGHT)
             .lastOrNull()?.rect?.right?.roundToInt() ?: 0
     }
 
-    override fun xAt(row: Row, column: Int) = layout(row.text.expand()).edge(row.text, column)
+    override fun xAt(row: Row, column: Int): Int {
+        val map = columns(row)
+        return layout(map.text).edge(map.text, map.display(column))
+    }
+
     override fun columnAt(row: Row, x: Int): Int {
         if (x <= 0 || row.text.isEmpty()) return 0
-        val p = layout(row.text.expand())
+        val map = columns(row)
+        val p = layout(map.text)
         if (x >= p.maxIntrinsicWidth) return row.text.length
         val hit = p.getGlyphPositionAtCoordinate(x.toFloat(), p.height / 2).position
-        var raw = 0
-        var display = 0
-        while (raw < row.text.length && display < hit) {
-            if (row.text[raw] == '\t') {
-                if (hit - display < 2) break
-                display += 4
-            } else display++
-            raw++
-        }
-        if (raw < row.text.length && row.text[raw].isLowSurrogate() && raw > 0) raw--
-        return raw
+        return row.text.graphemeFloor(map.raw(hit))
     }
 
     // Overlay marks on the existing glyph boxes. Keep tabs, wrap points and
     // UTF-16 hit positions identical whether whitespace is visible or hidden.
     private fun drawWhitespace(
-        canvas: Canvas, paragraph: Paragraph, text: String, origin: Float, center: Float,
+        canvas: Canvas, paragraph: Paragraph, map: DisplayColumns, origin: Float, center: Float,
         left: Float, right: Float, lineEnd: Float? = null
     ) {
+        val text = map.raw
         val unit = min(density, size / 13f)
         paint.color = 0xFF91A1AD.toInt()
         paint.strokeWidth = max(1f, unit)
@@ -201,10 +193,10 @@ internal class SkiaLines(
         val first = if (clip) paragraph.getGlyphPositionAtCoordinate(left - origin, 0f).position - 1 else 0
         val last = if (clip) paragraph.getGlyphPositionAtCoordinate(right - origin, 0f).position + 1 else Int.MAX_VALUE
         var column = 0
-        for (ch in text) {
+        for ((i, ch) in text.withIndex()) {
             if (column >= last) break
             val start = column
-            column += if (ch == '\t') 4 else 1
+            column = map.display(i + 1)
             if (column <= first || ch != ' ' && ch != '\t' && ch != '\u3000' && ch != '\u00A0') continue
             val box = paragraph.getRectsForRange(start, column, RectHeightMode.MAX, RectWidthMode.TIGHT)
                 .firstOrNull()?.rect ?: continue
@@ -212,8 +204,9 @@ internal class SkiaLines(
             val b = origin + box.right
             if (b <= left || a >= right) continue
             if (ch == '\t') {
-                val tip = b - 3 * unit
-                canvas.drawLine(a + 3 * unit, center, tip, center, paint)
+                val inset = min(3 * unit, (b - a) / 6)
+                val tip = b - inset
+                canvas.drawLine(a + inset, center, tip, center, paint)
                 canvas.drawLine(tip - 3 * unit, center - 3 * unit, tip, center, paint)
                 canvas.drawLine(tip - 3 * unit, center + 3 * unit, tip, center, paint)
             } else {
@@ -364,13 +357,14 @@ internal class SkiaLines(
             canvas.clipRect(Rect.makeXYWH(left - pad, y, doc.width.toFloat(), h))
             val index = if (page === source) i else source.index(row.offset)
             val original = source.rows[index]
-            val value = row.text.expand()
+            val map = columns(row)
+            val value = map.text
             val state = prior(source, index, if (body) checkNotNull(bodyStates) else mainStates)
             val shades = shades(row, codec)
             val paragraph = if (original === row || !syntax.active) layout(value, state, shades = shades)
-                else layout(value, state, source = original.text.expand(),
-                    start = original.text.expandedIndex(original.column(row.offset, codec)), shades = shades)
-            fun x(at: Long) = origin + paragraph.edge(row.text, row.column(at, codec))
+                else layout(value, state, source = columns(original).text,
+                    start = columns(original).display(original.column(row.offset, codec)), shades = shades)
+            fun x(at: Long) = origin + paragraph.edge(value, map.display(row.column(at, codec)))
             if (cursor && doc.start == doc.end) fill(left - pad, y, doc.width.toFloat(), h, 0xFFF7FAFC.toInt())
             if (occurrences != null && occurrences.source === source) {
                 val spans = occurrences.rows[index]
@@ -381,7 +375,7 @@ internal class SkiaLines(
                     val clip = spans.size > 12 && paragraph.maxIntrinsicWidth > doc.width && value.all { it.code < 128 }
                     val leftColumn = if (clip) paragraph.getGlyphPositionAtCoordinate(left - pad - origin, 0f).position - 1 else 0
                     val rightColumn = if (clip) paragraph.getGlyphPositionAtCoordinate(doc.width - origin, 0f).position + 1 else value.length
-                    fun display(column: Int) = if (value.length == row.text.length) column else row.text.expandedIndex(column)
+                    fun display(column: Int) = map.display(column)
                     for (span in spans) {
                         if (span.from >= offset + row.text.length) break
                         if (span.to <= offset) continue
@@ -407,8 +401,8 @@ internal class SkiaLines(
                 while (level != null) {
                     val column = level.column
                     val px = indentPixels.getOrPut(column) {
-                        // Skia indexes the expanded string, including the four
-                        // spaces of each tab. Empty lines inherit the same x.
+                        // Skia indexes the expanded string, including tab stops.
+                        // Empty lines inherit the same x.
                         if (column < value.length) paragraph.edge(value, column)
                         else layout(" ".repeat(column)).maxIntrinsicWidth.roundToInt()
                     }
@@ -447,7 +441,7 @@ internal class SkiaLines(
                 }
             }
             if (showWhitespace) {
-                drawWhitespace(canvas, paragraph, row.text, origin, y + h / 2, left - pad, doc.width.toFloat(),
+                drawWhitespace(canvas, paragraph, map, origin, y + h / 2, left - pad, doc.width.toFloat(),
                     if (row.delimiter.isNotEmpty()) lineEnd ?: (origin + paragraph.maxIntrinsicWidth) else null)
             }
             for (mark in problems) if (mark.start < row.end && mark.end > row.offset) {
@@ -535,9 +529,10 @@ internal class SkiaLines(
             val inks = if (rainbow != null && header.offset == scope.header && header.text == scope.title) {
                 shades(header, codec).also { stickyShades[scope.header] = scope.title to it }
             } else stickyShades[scope.header]?.takeIf { it.first == scope.title }?.second.orEmpty()
-            val title = layout(scope.title.expand(), shades = inks)
+            val titleMap = DisplayColumns(scope.title)
+            val title = layout(titleMap.text, shades = inks)
             title.paint(canvas, origin, y + (h - title.height) / 2)
-            if (showWhitespace) drawWhitespace(canvas, title, scope.title, origin, y + h / 2, left - pad, doc.width.toFloat())
+            if (showWhitespace) drawWhitespace(canvas, title, titleMap, origin, y + h / 2, left - pad, doc.width.toFloat())
             canvas.restore()
         }
         if (pinnedBottom > 0) fill(0f, pinnedBottom.toFloat(), doc.width.toFloat(), density, 0xFFB7CBCF.toInt())
@@ -546,6 +541,7 @@ internal class SkiaLines(
     override fun close() {
         cache.values.forEach { it.close() }
         cache.clear()
+        columnCache.clear()
         base.close()
         styles.values.forEach { it.close() }
         fonts.close()

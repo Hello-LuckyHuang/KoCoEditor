@@ -49,16 +49,10 @@ private class LineIndex(
 
 data class Row(
     val offset: Long, val end: Long, val text: String, val continued: Boolean,
-    val delimiter: String, val editable: Boolean
+    val delimiter: String, val editable: Boolean, val tabOffset: Int = 0
 )
 data class Page(val rows: List<Row>, val anchor: Int, val firstLine: Long? = null) {
-    val widthUnits = rows.maxOf { row ->
-        row.text.fold(0) { n, c -> n + when {
-            c == '\t' -> 4
-            c.code < 128 -> 1
-            else -> 2
-        } }
-    }
+    val widthUnits = rows.maxOf { row -> row.text.visualEnd(row.tabOffset) - row.tabOffset }
     fun index(offset: Long) = rows.binarySearchBy(offset) { it.offset }.let {
         if (it >= 0) it else (-it - 2).coerceAtLeast(0)
     }
@@ -384,10 +378,21 @@ class TextFile private constructor(
         return if (cr && remaining == 1L) pos else null
     }
 
-    fun find(query: String, from: Long, cancelled: () -> Boolean): Long? {
+    fun find(query: String, from: Long, cancelled: () -> Boolean): Long? =
+        search(query, from, false, cancelled)
+
+    fun findPrevious(query: String, before: Long, cancelled: () -> Boolean): Long? =
+        search(query, before, true, cancelled)
+
+    private fun search(query: String, from: Long, backwards: Boolean, cancelled: () -> Boolean): Long? {
         require(query.isNotEmpty())
         val encoded = charset.newEncoder().encode(CharBuffer.wrap(query))
         val pattern = ByteArray(encoded.remaining()).also { encoded.get(it) }
+        // GBK boundaries depend on preceding bytes. Scan it forwards and retain
+        // the last match. UTF-8 and UTF-16 can start at the nearest block.
+        val reverse = backwards && charset.name() != "GBK"
+        if (reverse) pattern.reverse()
+        var last: Long? = null
         val prefix = IntArray(pattern.size)
         var matched = 0
         for (i in 1 until pattern.size) {
@@ -404,12 +409,16 @@ class TextFile private constructor(
             var trail = false
             var offset = if (starts == null) from.coerceIn(bom.toLong(), size) else 0L
             matched = 0
-            while (offset < size && !cancelled()) {
+            val limit = if (backwards) from.coerceIn(bom.toLong(), size) else size
+            while ((if (reverse) offset > bom else offset < limit) && !cancelled()) {
                 block.clear()
-                val n = min(block.capacity().toLong(), size - offset).toInt()
+                val available = if (reverse) offset - bom else limit - offset
+                val n = min(block.capacity().toLong(), available).toInt()
+                if (reverse) offset -= n
                 block.limit(n)
                 root!!.read(channel, offset, block)
-                for (i in 0 until n) {
+                for (index in 0 until n) {
+                    val i = if (reverse) n - 1 - index else index
                     val b = block.array()[i]
                     if (starts != null) {
                         starts[((offset + i) % pattern.size).toInt()] = !trail
@@ -418,15 +427,19 @@ class TextFile private constructor(
                     while (matched > 0 && b != pattern[matched]) matched = prefix[matched - 1]
                     if (b == pattern[matched]) matched++
                     if (matched == pattern.size) {
-                        val pos = offset + i + 1 - matched
-                        if (pos >= from && pos % unit == 0L && (starts == null || starts[(pos % pattern.size).toInt()])) return pos
+                        val pos = if (reverse) offset + i else offset + i + 1 - matched
+                        if ((backwards || pos >= from) && pos % unit == 0L &&
+                            (starts == null || starts[(pos % pattern.size).toInt()])) {
+                            if (!backwards || reverse) return pos
+                            last = pos
+                        }
                         matched = prefix[matched - 1]
                     }
                 }
-                offset += n
+                if (!reverse) offset += n
             }
         }
-        return null
+        return if (cancelled()) null else last
     }
 }
 
