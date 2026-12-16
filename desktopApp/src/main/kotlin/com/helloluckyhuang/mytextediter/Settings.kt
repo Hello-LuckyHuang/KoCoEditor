@@ -175,7 +175,7 @@ internal fun SettingsWindow(editor: Editor) {
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                         Check("作用域吸顶", sticky) { sticky = it }
-                        Check("结构引导线", guides) { guides = it }
+                        Check("缩进引导线", guides) { guides = it }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                         Check("同名符号高亮", occurrences) { occurrences = it }

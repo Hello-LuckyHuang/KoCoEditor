@@ -134,7 +134,7 @@ internal class CodeStructure(private val entire: Boolean) {
                         stack.removeLast()
                         result.guides.pair(open.pos, pos, stack.size)
                         if (line > open.line) {
-                            result.guides.add(open.pos, pos, minOf(open.indent, indent), stack.size)
+                            result.guides.add(open.pos, pos, minOf(open.indent, indent))
                         }
                         if (c == '}' && line > open.line + 1) {
                             result.record(Block(open.row, open.body, offset, line - open.line - 1, open.title), open.line)

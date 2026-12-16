@@ -59,9 +59,9 @@ internal object AngleSyntax {
             if (open != null) tags.removeLast()
             val depth = tags.size
             guides.pair(tag.pos, pos, depth)
-            if (tag.line < line) guides.add(tag.pos, pos, tag.indent, depth)
+            if (tag.line < line) guides.add(tag.pos, pos, tag.indent)
             if (open != null && open.line < line) {
-                guides.add(open.pos, pos, minOf(open.indent, tag.indent), depth)
+                guides.add(open.pos, pos, minOf(open.indent, tag.indent))
             } else if (!tag.closing && text.getOrNull(i - 1) != '/' && !(html && tag.name in voidElements)) {
                 tags.addLast(tag)
             }

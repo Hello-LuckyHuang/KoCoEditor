@@ -258,10 +258,8 @@ internal class SkiaLines(
             coloredRows.clear()
             coloredTree = rainbow
         }
-        val useIndent = guides && (syntax.language in indentationLanguages ||
-            syntax.language == "plaintext" && brackets?.hasScopes == false)
         fun guidesFor(page: Page, previous: IndentGuides?): IndentGuides? {
-            if (!useIndent) return null
+            if (!guides) return null
             val map = previous?.takeIf { it.source === page } ?: IndentGuides(page, syntax.language == "python")
             map.update(doc.caret)
             return map
@@ -358,46 +356,17 @@ internal class SkiaLines(
             }
             val guideMap = if (body) bodyIndent else indent
             if (guideMap != null && !row.continued) {
-                // Retain outer Python/YAML indentation, but let real bracket
-                // ranges own the interior of a list, call or dictionary.
-                val boundary = brackets?.outerColumn(row.offset) ?: Int.MAX_VALUE
                 for (level in 1..guideMap.count(index)) {
                     val column = (level - 1) * guideMap.step
-                    if (column >= boundary) break
                     val guide = origin + column * spaceWidth
                     if (guide > doc.width) break
                     if (guide < left - pad) continue
-                    val active = activePair == null && guideMap.isActive(index, level)
-                    fill(guide.roundToInt().toFloat(), y, if (active) 1.5f * density else density, h,
-                        if (active) 0xFF43889E.toInt() else 0xFFD5E0E7.toInt())
-                }
-            }
-            fun drawGuide(pair: BracketGuides.Guide) {
-                val active = pair === activePair
-                val color = if (rainbow != null) {
-                    val ink = palette[pair.depth % palette.size]
-                    if (active) ink else (ink and 0xFFFFFF) or 0x54000000
-                } else if (active) 0xFF287E97.toInt() else 0xFFC4D5DF.toInt()
-                val thickness = max(1f, (if (active) 1.5f else 1f) * density)
-                val rail = (origin + pair.column * spaceWidth - (2 + pair.lane * 2) * density).roundToInt().toFloat()
-                val opening = pair.open in row.offset until row.end
-                val closing = pair.close in row.offset until row.end
-                // Keep the elbows outside the glyphs. Use Skia's actual glyph
-                // positions for the ends, including tabs and wide characters.
-                val first = if (opening) y + h - 2 * density else y
-                val last = if (closing) y + 2 * density else y + h
-                fill(rail, first, thickness, last - first, color)
-                if (opening || closing) {
-                    val at = if (opening) pair.open else pair.close
-                    val tip = (x(at) + x(at + doc.unitBytes)) / 2
-                    val edge = if (opening) first else last - thickness
-                    fill(min(rail, tip), edge, abs(tip - rail) + thickness, thickness, color)
-                }
-            }
-            if (brackets != null) {
-                brackets.visit(row) { pair -> if (pair !== activePair) drawGuide(pair) }
-                if (activePair != null && activePair.open < row.end && activePair.close >= row.offset) {
-                    drawGuide(activePair)
+                    // Brackets only determine which existing indent guide to emphasize.
+                    val active = if (activePair == null) guideMap.isActive(index, level)
+                        else activePair.column / guideMap.step == level - 1 &&
+                            row.offset > activePair.open && row.end <= activePair.close
+                    fill(guide.roundToInt().toFloat(), y, 1f, h,
+                        if (active) 0xFF898989.toInt() else 0xFFDDDDDD.toInt())
                 }
             }
             fun highlight(pos: Long) {
@@ -522,7 +491,6 @@ internal class SkiaLines(
 
     companion object {
         private val simple = setOf("plaintext", "log", "json", "yaml", "sql", "toml", "ini")
-        private val indentationLanguages = setOf("python", "yaml", "markdown", "shellscript", "lua", "log", "ini")
         private val palette = intArrayOf(0xFF965700.toInt(), 0xFF7246BD.toInt(), 0xFF00728D.toInt(),
             0xFFAC3365.toInt(), 0xFF16734A.toInt(), 0xFF2C5CBB.toInt())
     }
