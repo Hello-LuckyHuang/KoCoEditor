@@ -107,7 +107,10 @@ internal fun CommandPalette(ws: Workspace, mode: PaletteMode) = key(mode) {
                     PaletteMode.Shortcuts -> "键盘快捷方式"
                     PaletteMode.Commands -> "命令面板"
                 }, bold = true)
-                if (everywhere) Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                if (everywhere) Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     SearchArea.entries.forEach { tab ->
                         ButtonText(tab.label, active = area == tab) { change(tab) }
                     }
