@@ -1,0 +1,497 @@
+package com.helloluckyhuang.mytextediter.app
+
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.*
+import androidx.compose.ui.input.key.*
+import com.helloluckyhuang.mytextediter.editor.DocumentState
+import com.helloluckyhuang.mytextediter.editor.LineAction
+import com.helloluckyhuang.mytextediter.editor.Span
+import com.helloluckyhuang.mytextediter.editor.Transform
+import com.helloluckyhuang.mytextediter.editor.lines
+import com.helloluckyhuang.mytextediter.editor.selectOccurrences
+import com.helloluckyhuang.mytextediter.editor.transform
+import com.helloluckyhuang.mytextediter.language.lsp.Feature
+import com.helloluckyhuang.mytextediter.language.lsp.LanguageServers
+import com.helloluckyhuang.mytextediter.language.lsp.LanguageSnapshot
+import com.helloluckyhuang.mytextediter.search.SearchAction
+import com.helloluckyhuang.mytextediter.search.SearchOptions
+import com.helloluckyhuang.mytextediter.search.scan
+import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.mytextediter.settings.MAX_SIZE
+import com.helloluckyhuang.mytextediter.settings.MIN_SIZE
+import com.helloluckyhuang.mytextediter.text.FULL_ANALYSIS_LIMIT
+import com.helloluckyhuang.mytextediter.text.Page
+import com.helloluckyhuang.mytextediter.text.TextFile
+import com.helloluckyhuang.mytextediter.text.atColumn
+import com.helloluckyhuang.mytextediter.text.column
+import com.helloluckyhuang.mytextediter.text.editorPage
+import kotlinx.coroutines.*
+import org.eclipse.lsp4j.Position
+import java.nio.file.Files
+import java.nio.file.Path
+
+internal data class Loaded(val file: TextFile, val page: Page, val caret: Long, val error: String? = null)
+internal fun loadDocument(path: Path?, at: Long = 0, cursor: Long? = null): Loaded {
+    val file = if (path == null) TextFile.empty() else TextFile.open(path)
+    return Loaded(file, file.editorPage(at), cursor ?: file.bom.toLong())
+}
+
+internal sealed interface Prompt {
+    data object Settings : Prompt
+    data class Message(val text: String) : Prompt
+    data class Confirm(val next: () -> Unit) : Prompt
+    data class Choose(val save: Boolean, val accept: (Path) -> Unit) : Prompt
+    data class Configure(val server: Boolean, val initial: String) : Prompt
+}
+
+internal class Editor(
+    private val scope: CoroutineScope, initial: Loaded, private val newWindow: () -> Unit, private val remove: () -> Unit
+) {
+    private var temporarySize by mutableStateOf<Int?>(null)
+    val zoom get() = temporarySize ?: Appearance.current.size
+    fun resetZoom() { temporarySize = null }
+    var busy by mutableStateOf(false)
+    var dirty by mutableStateOf(false)
+    var status by mutableStateOf("")
+    var help by mutableStateOf<String?>(null)
+    var code by mutableStateOf<CodeSupport?>(null)
+    var prompt by mutableStateOf<Prompt?>(initial.error?.let { Prompt.Message(it) })
+    val replacement by lazy(LazyThreadSafetyMode.NONE) { TextFieldState() }
+    val lineNumber by lazy(LazyThreadSafetyMode.NONE) { TextFieldState() }
+    var replacing by mutableStateOf(false)
+    var jumping by mutableStateOf(false)
+    private var found = -1L
+    var search by mutableStateOf(false)
+    private val searchInput = lazy(LazyThreadSafetyMode.NONE) { TextFieldState() }
+    val searchField by searchInput
+    private val query get() = searchField.text.toString()
+    var result by mutableStateOf("")
+    var focus by mutableIntStateOf(0)
+    private var searchJob: Job? = null
+    private var next = 0L
+    private var previous = ""
+    var regex by mutableStateOf(false)
+    var matchCase by mutableStateOf(true)
+    var wholeWord by mutableStateOf(false)
+    private val options get() = SearchOptions(regex, matchCase, wholeWord)
+    private var previousOptions: SearchOptions? = null
+
+    fun toggleSearchOption(key: Key) {
+        searchJob?.cancel()
+        when (key) {
+            Key.R -> regex = !regex
+            Key.C -> matchCase = !matchCase
+            Key.W -> wholeWord = !wholeWord
+        }
+        previous = ""
+        result = ""
+    }
+    var keywords by mutableStateOf(emptyList<String>())
+    var doc by mutableStateOf(create(initial))
+        private set
+    val path get() = doc.file.path
+    val title get() = (if (dirty) "* " else "") + (path?.toString() ?: "未命名") + "  —  " + NAME
+
+    private fun create(data: Loaded) = DocumentState(scope, data.file, data.page,
+        { if (!busy) status = it }, { edited ->
+            dirty = edited
+            searchJob?.cancel()
+            previous = ""
+            result = ""
+            help = null
+            code?.sync(debounce = true)
+        }, data.caret)
+
+    fun dispose() {
+        searchJob?.cancel()
+        code?.close()
+        doc.stop()
+    }
+
+    fun close() {
+        if (prompt != null) dismiss() else doc.enqueue { guard(remove) }
+    }
+
+    fun dismiss() {
+        prompt = null
+        focus++
+    }
+
+    private fun guard(next: () -> Unit) {
+        if (dirty) prompt = Prompt.Confirm(next) else next()
+    }
+
+    private fun install(data: Loaded, saved: Boolean = false) {
+        if (!saved || code?.path != data.file.path) stopServer()
+        doc.stop()
+        doc = create(data)
+        if (saved) code?.sync(saved = true)
+        help = null
+        dirty = false
+        if (searchInput.isInitialized()) searchField.edit { replace(0, length, "") }
+        previous = ""
+        focus++
+    }
+
+    private fun <T> work(label: String, task: () -> T, done: (T) -> Unit) {
+        if (busy) return
+        busy = true
+        doc.lock(true)
+        status = label
+        search = false
+        searchJob?.cancel()
+        code?.dismiss()
+        scope.launch {
+            try {
+                val data = withContext(Dispatchers.IO) { task() }
+                busy = false
+                doc.lock(false)
+                done(data)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                busy = false
+                doc.lock(false)
+                status = "操作失败"
+                prompt = Prompt.Message(e.message ?: "无法完成操作")
+            }
+        }
+    }
+
+    fun open(target: Path, position: Position? = null) = doc.enqueue {
+        guard {
+            work("正在打开…", {
+                val loaded = loadDocument(target)
+                if (position != null && loaded.file.size <= FULL_ANALYSIS_LIMIT) {
+                    val cursor = LanguageSnapshot(loaded.file).byteAt(position)
+                    loaded.copy(page = loaded.file.editorPage(cursor), caret = cursor)
+                } else loaded
+            }) { install(it) }
+        }
+    }
+
+    fun save(choose: Boolean = false, after: (() -> Unit)? = null) = doc.enqueue {
+        val file = doc.file
+        if (!choose && !dirty && file.path != null) {
+            after?.invoke()
+            return@enqueue
+        }
+        fun write(target: Path) {
+            val cursor = doc.caret
+            val at = doc.offset
+            work("正在保存…", {
+                file.save(target)
+                loadDocument(target, at, cursor)
+            }) {
+                install(it, true)
+                after?.invoke()
+            }
+        }
+        val dest = file.path
+        if (choose || dest == null) prompt = Prompt.Choose(true, ::write) else write(dest)
+    }
+
+    fun action(action: Action) {
+        if (busy) return
+        when (action) {
+            Action.New -> newWindow()
+            Action.Open -> prompt = Prompt.Choose(false) { open(it) }
+            Action.Save -> save()
+            Action.SaveAs -> save(true)
+            Action.Settings -> prompt = Prompt.Settings
+            Action.Larger -> temporarySize = minOf(MAX_SIZE, zoom + 1)
+            Action.Smaller -> temporarySize = maxOf(MIN_SIZE, zoom - 1)
+            Action.Find -> searchMode()
+        }
+    }
+
+    fun searchMode(replace: Boolean = false, line: Boolean = false) {
+        searchJob?.cancel()
+        if (!line && doc.start < doc.end && doc.end - doc.start <= 4096 && doc.loaded(doc.start)) {
+            val row = doc.sourcePage.let { it.rows[it.index(doc.start)] }
+            if (row.editable && doc.end <= row.atColumn(row.text.length, doc.file.charset)) {
+                val selected = row.text.substring(row.column(doc.start, doc.file.charset), row.column(doc.end, doc.file.charset))
+                searchField.edit {
+                    replace(0, length, if (regex) Regex.escape(selected) else selected)
+                    selection = androidx.compose.ui.text.TextRange(0, length)
+                }
+            }
+        }
+        replacing = replace
+        jumping = line
+        search = true
+        result = ""
+        focus++
+    }
+
+    fun jump() {
+        val n = lineNumber.text.toString().toLongOrNull()
+        if (n == null || n < 1) { result = "请输入正整数"; return }
+        val snapshot = doc.file
+        searchJob?.cancel()
+        result = "定位中…"
+        searchJob = scope.launch {
+            try {
+                val pos = withContext(Dispatchers.IO) { snapshot.offsetOfLine(n) { ensureActive() } }
+                if (snapshot !== doc.file) return@launch
+                if (pos != null) {
+                    doc.select(pos, pos)
+                    hideSearch()
+                } else result = "超出文件行数"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { result = e.message ?: "定位失败" }
+        }
+    }
+
+    fun replaceMatch(all: Boolean) {
+        if (query.isEmpty()) return
+        if (all) return scanMatches(SearchAction.ReplaceAll)
+        if (previous != query || previousOptions != options || doc.start != found || doc.end != next) return find()
+        if (!options.plain) return scanMatches(SearchAction.Replace)
+        replaceOne(Span(found, next), replacement.text.toString())
+    }
+
+    private fun replaceOne(hit: Span, value: String) {
+        val term = query
+        val config = options
+        val before = doc.file
+        doc.enqueue {
+            if (before !== doc.file || term != query || config != options || doc.start != hit.start || doc.end != hit.end)
+                return@enqueue
+            doc.replace(hit.start, hit.end, value)
+            doc.enqueue {
+                if (query == term && config == options && search && (doc.file !== before || hit.start == hit.end)) {
+                    if (hit.start == hit.end) {
+                        previous = term
+                        previousOptions = config
+                        found = doc.caret
+                        next = found
+                    }
+                    find()
+                }
+            }
+        }
+    }
+
+    fun selectMatches() = scanMatches(SearchAction.SelectAll)
+
+    private fun scanMatches(action: SearchAction) {
+        val term = query
+        if (term.isEmpty()) return
+        val config = options
+        val file = doc.file
+        val current = Span(doc.start, doc.end)
+        val skip = previous == term && previousOptions == config && found == next && found == current.start &&
+            current.start == current.end
+        val replacingText = action == SearchAction.Replace || action == SearchAction.ReplaceAll
+        val template = if (replacingText) replacement.text.toString() else ""
+        val delimiter = doc.eol
+        searchJob?.cancel()
+        result = "匹配中…"
+        searchJob = scope.launch {
+            try {
+                val match = withContext(Dispatchers.Default) {
+                    file.scan(term, config, action, current, skip, template, delimiter)
+                }
+                if (file !== doc.file || query != term || options != config ||
+                    replacingText && replacement.text.toString() != template) return@launch
+                val hit = match.spans.firstOrNull()
+                when {
+                    match.count == 0 -> result = "未找到匹配项"
+                    action == SearchAction.ReplaceAll -> doc.enqueue {
+                        if (file !== doc.file || query != term || options != config ||
+                            replacement.text.toString() != template) return@enqueue
+                        doc.replace(file.bom.toLong(), file.size, checkNotNull(match.replacement), file.bom.toLong())
+                        doc.enqueue { result = "匹配 ${match.count} 处" }
+                    }
+                    hit == null -> result = "没有其他匹配项"
+                    action == SearchAction.Replace -> replaceOne(hit, checkNotNull(match.replacement))
+                    action == SearchAction.SelectAll -> {
+                        doc.enqueue { if (doc.file === file) doc.setCursors(match.spans) }
+                        hideSearch()
+                    }
+                    else -> {
+                        previousOptions = config
+                        previous = term
+                        found = hit.start
+                        next = hit.end
+                        doc.enqueue { if (doc.file === file) doc.select(hit.start, hit.end) }
+                        result = "共 ${match.count} 处"
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: StackOverflowError) { result = "表达式嵌套过深" }
+            catch (e: java.util.regex.PatternSyntaxException) { result = "正则错误 ${e.description} (${e.index})" }
+            catch (e: Exception) { result = e.message ?: "匹配失败" }
+        }
+    }
+
+    fun hideSearch() {
+        searchJob?.cancel()
+        previous = ""
+        result = ""
+        search = false
+        focus++
+    }
+
+    fun find() = find(false)
+
+    fun find(backwards: Boolean) {
+        if (jumping && search) return jump()
+        if (!search || query.isEmpty()) return action(Action.Find)
+        if (!options.plain) return scanMatches(if (backwards) SearchAction.Previous else SearchAction.Next)
+        searchJob?.cancel()
+        val term = query
+        val file = doc.file
+        val from = if (backwards) doc.start else doc.end
+        result = "查找中…"
+        searchJob = scope.launch {
+            try {
+                val pos = withContext(Dispatchers.IO) {
+                    if (backwards) file.findPrevious(term, from) { !isActive }
+                        ?: if (from < file.size && isActive) file.findPrevious(term, file.size) { !isActive } else null
+                    else file.find(term, from) { !isActive }
+                        ?: if (from > file.bom && isActive) file.find(term, file.bom.toLong()) { !isActive } else null
+                }
+                if (file !== doc.file || term != query) return@launch
+                previousOptions = options
+                previous = term
+                if (pos == null) {
+                    result = "未找到匹配项"
+                    found = -1L
+                    next = 0
+                } else {
+                    found = pos
+                    next = pos + term.toByteArray(file.charset).size
+                    doc.select(pos, next)
+                    result = "偏移 $pos B"
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { result = e.message ?: "查找失败" }
+        }
+    }
+
+    fun configure(server: Boolean) {
+        if (!server) prompt = Prompt.Configure(false, keywords.joinToString("\n"))
+        else {
+            try {
+                val config = LanguageServers.config
+                prompt = Prompt.Configure(true, if (Files.exists(config)) Files.readString(config).removePrefix("\uFEFF") else "{}")
+            } catch (e: Exception) { prompt = Prompt.Message(e.message ?: "读取配置失败") }
+        }
+    }
+
+    fun applyConfig(server: Boolean, value: String) {
+        if (server) {
+            LanguageServers.parse(value)
+            val file = LanguageServers.config
+            Files.createDirectories(file.parent)
+            Files.writeString(file, value)
+            if (code != null) { stopServer(); language() }
+        } else {
+            val list = value.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+            require(list.size <= 64 && list.all { it.length <= 256 }) { "最多 64 个关键词，每个最多 256 个字符" }
+            keywords = list
+        }
+        dismiss()
+    }
+
+    fun stopServer() {
+        code?.close()
+        code = null
+        help = null
+    }
+
+    fun language(feature: Feature? = null, problem: Boolean = false) = doc.enqueue {
+        val target = path
+        if (target == null || doc.file.size > FULL_ANALYSIS_LIMIT) {
+            status = if (target == null) "请先保存文件以识别语言" else "超过 2 MiB，仅启用本地高亮"
+            return@enqueue
+        }
+        if (code?.failed == true) stopServer()
+        val client = code ?: CodeSupport(target, scope, this).also { code = it }
+        client.sync(feature)
+        if (problem) client.nextProblem()
+    }
+
+    fun key(event: KeyEvent, editing: Boolean): Boolean {
+        if (event.type != KeyEventType.KeyDown || busy || prompt != null) return false
+        val key = event.key
+        val shift = event.isShiftPressed
+        val client = code
+        if (client != null && client.choices.isNotEmpty()) {
+            when (key) {
+                Key.DirectionUp -> client.choice = (client.choice - 1).mod(client.choices.size)
+                Key.DirectionDown -> client.choice = (client.choice + 1).mod(client.choices.size)
+                Key.Enter, Key.Tab -> client.accept()
+                Key.Escape -> client.dismiss()
+                else -> { client.dismiss(); return this.key(event, editing) }
+            }
+            return true
+        }
+        if (search && !jumping && event.isAltPressed && !event.isCtrlPressed && !shift &&
+            (key == Key.R || key == Key.C || key == Key.W)) {
+            toggleSearchOption(key)
+            return true
+        }
+        if (search && !jumping && event.isAltPressed && key == Key.Enter) {
+            selectMatches()
+            return true
+        }
+        if (editing && event.isCtrlPressed && event.isAltPressed) {
+            when (key) {
+                Key.DirectionUp -> doc.addVertical(-1)
+                Key.DirectionDown -> doc.addVertical(1)
+                Key.D -> doc.selectOccurrences(false)
+                else -> return false
+            }
+            return true
+        }
+        if (editing && event.isAltPressed && !event.isCtrlPressed) {
+            when (key) {
+                Key.DirectionUp -> doc.lines(if (shift) LineAction.CopyUp else LineAction.Up)
+                Key.DirectionDown -> doc.lines(if (shift) LineAction.Duplicate else LineAction.Down)
+                Key.A -> if (shift) doc.transform(Transform.Block) else return false
+                else -> return false
+            }
+            return true
+        }
+        if (event.isCtrlPressed && !event.isAltPressed) when (key) {
+            Key.G -> searchMode(line = true)
+            Key.H -> searchMode(replace = true)
+            Key.N -> newWindow()
+            Key.O -> action(Action.Open)
+            Key.S -> save(shift)
+            Key.W -> close()
+            Key.F -> action(Action.Find)
+            Key.J, Key.Spacebar -> language(Feature.COMPLETE)
+            Key.K -> if (shift) configure(false) else return false
+            Key.Equals, Key.Plus -> action(Action.Larger)
+            Key.U -> if (shift) doc.unfold() else return false
+            Key.Minus -> if (shift) doc.toggleFold() else action(Action.Smaller)
+            Key.Zero -> resetZoom()
+            Key.Comma -> action(Action.Settings)
+            else -> if (!editing) return false else when (key) {
+                Key.F2 -> doc.selectOccurrences(true)
+                Key.Slash -> doc.lines(LineAction.Comment)
+                Key.D -> doc.lines(LineAction.Duplicate)
+                Key.L -> if (shift) doc.lines(LineAction.Delete) else doc.selectCurrentLine()
+                Key.Backslash -> doc.jumpPair()
+                Key.A -> doc.selectAll()
+                Key.X -> doc.cut()
+                Key.C -> doc.copySelection()
+                Key.V -> doc.paste()
+                Key.Z -> if (shift) doc.redo() else doc.undo()
+                Key.Y -> doc.redo()
+                else -> return false
+            }
+        } else when (key) {
+            Key.F3 -> find(shift)
+            Key.F1 -> language(Feature.HOVER)
+            Key.F8 -> language(problem = true)
+            Key.F12 -> language(Feature.DEFINITION)
+            Key.Escape -> if (help != null) help = null else if (editing && !search) doc.clearSelection() else hideSearch()
+            else -> return false
+        }
+        return true
+    }
+}

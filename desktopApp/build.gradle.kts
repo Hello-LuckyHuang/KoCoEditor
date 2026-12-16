@@ -8,17 +8,8 @@ plugins {
 
 dependencies {
     implementation(project(":shared"))
-
-    implementation(libs.compose.ui)
-    implementation(libs.compose.foundation)
-    implementation(libs.kotlinx.coroutinesCore)
-    implementation(libs.lsp4j)
-
-    testImplementation(libs.kotlin.test)
-}
-
-tasks.test {
-    inputs.property("pythonIntegration", providers.environmentVariable("MTE_TEST_PYLSP").orElse("0"))
+    // The Compose compiler plugin also checks the launcher's compile classpath.
+    implementation(libs.compose.runtime)
 }
 
 compose.desktop {

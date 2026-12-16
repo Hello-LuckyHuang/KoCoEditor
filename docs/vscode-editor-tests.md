@@ -2,7 +2,7 @@
 
 参考 [Microsoft VS Code 的编辑器源码](https://github.com/microsoft/vscode/tree/8791bb7b117c5cb6c4c7a55e51668ed14a0f6dc0/src/vs/editor/)，固定到提交 `8791bb7b117c5cb6c4c7a55e51668ed14a0f6dc0`。该版本的 `src/vs/editor` 包含 211 个 `.test.ts` 文件，涉及模型、视图和各类命令。下表列出本次选取的行为。每个链接指向对应的上游测试文件。
 
-本地 [ReferenceEditorTest.kt](../desktopApp/src/test/kotlin/com/helloluckyhuang/mytextediter/ReferenceEditorTest.kt) 使用项目自己的文档、字节偏移和 Skia 渲染器。像素用例在同一次运行内比较选区变化前后的离屏图像，避免对本机字体文件和 DPI 建立固定截图依赖。它不能验证真实窗口的连续帧、输入法或鼠标事件。
+本地 [ReferenceEditorTest.kt](../shared/src/jvmTest/kotlin/editor/ReferenceEditorTest.kt) 使用项目自己的文档、字节偏移和 Skia 渲染器。像素用例在同一次运行内比较选区变化前后的离屏图像，避免对本机字体文件和 DPI 建立固定截图依赖。它不能验证真实窗口的连续帧、输入法或鼠标事件。
 
 | 参考文件 | 本地检查目标 | Kotlin 用例 |
 | --- | --- | --- |
@@ -32,4 +32,4 @@
 
 本项目使用 JVM 正则引擎。多光标和矩形选区通过已有的文档版本、字节位置及 Skia 绘制处理。具体限制见 [操作说明](../README.md)。
 
-仅编译用例可使用 `.\gradlew.bat :desktopApp:compileTestKotlin`。执行上表用例可使用 `.\gradlew.bat :desktopApp:test --tests "*ReferenceEditorTest"`。
+仅编译用例可使用 `.\gradlew.bat :shared:compileTestKotlinJvm`。执行上表用例可使用 `.\gradlew.bat :shared:jvmTest --tests "*ReferenceEditorTest"`。

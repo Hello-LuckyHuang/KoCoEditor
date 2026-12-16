@@ -15,5 +15,13 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
+        jvmMain.dependencies {
+            implementation(libs.kotlinx.coroutinesCore)
+            implementation(libs.lsp4j)
+        }
     }
+}
+
+tasks.named<Test>("jvmTest") {
+    inputs.property("pythonIntegration", providers.environmentVariable("MTE_TEST_PYLSP").orElse("0"))
 }

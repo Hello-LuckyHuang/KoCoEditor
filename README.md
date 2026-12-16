@@ -2,14 +2,33 @@
 
 Windows x64 桌面文本编辑器。项目用 Kotlin、Compose Desktop 和 Skia，Windows Shell 直接启动 MyTextEditer.exe。每次从右键打开都会创建独立 JVM 和编辑窗口，关闭最后一个窗口即退出该进程。没有托盘、登录启动、进程复用、预览窗口或后台服务。新建文档、普通文本、日志和超长行文件都由同一个 `UnifiedTextBox` 编辑。单击正文放置光标，拖选后直接输入即可替换。可在文档任意多处修改，按 Ctrl+S 一次保存。
 
+## 项目结构
+
+项目只构建 Windows 桌面应用。[Kotlin Multiplatform 项目结构指南](https://kotlinlang.org/docs/multiplatform/multiplatform-project-recommended-structure.html)建议独立放置应用入口。本项目使用 `desktopApp → shared` 单向模块依赖。按 [Kotlin 目录约定](https://kotlinlang.org/docs/coding-conventions.html#directory-structure)，物理目录省略公共包前缀 `com.helloluckyhuang.mytextediter`，源码中的包名保留完整前缀。
+
+| 模块与源集 | 职责 |
+| --- | --- |
+| [desktopApp](desktopApp/src/main/kotlin/main.kt) | 将命令行参数传给 `launchEditor`。Gradle 配置保留 Windows 启动类、JVM 参数和发行包设置。 |
+| [shared/commonMain](shared/src/commonMain/kotlin) | 通用 Compose 控件、工具栏、图标、选区和编辑数据、设置模型、搜索选项、语法着色及括号规则。 |
+| [shared/jvmMain](shared/src/jvmMain/kotlin) | 桌面窗口和输入、编辑器状态、文件读写、Skia 渲染、JVM 正则和 LSP。 |
+| [shared/jvmTest](shared/src/jvmTest/kotlin) | 编辑器、渲染、语言服务、文件存储的 JVM 测试。 |
+
+两个主源集按职责使用相同的包名。只依赖 Kotlin 公共 API 和通用 Compose 的实现放在 `commonMain`。需要 JVM、桌面窗口或原生绘制 API 的代码放在 `jvmMain`。
+
+- `app` 管理应用动作、文档控制器、语言服务接入及启动计时。
+- `ui` 管理窗口、菜单和对话框。`ui.components` 放可复用控件，`ui.editor` 放编辑器输入和绘制，`ui.settings` 放设置窗口。
+- `editor` 管理文档状态和编辑命令。`editor.analysis` 负责作用域、折叠、高亮与引导线，`editor.layout` 负责排版及自动换行。
+- `text` 负责文件存储、分页、字节偏移、字素和列坐标换算。`search` 负责搜索选项与正则匹配。
+- `language` 放语言识别与着色规则，`language.lsp` 放协议、快照及服务器配置。`settings` 管理设置数据与持久化。
+
 ## 编辑器结构
 
 主窗口首帧直接绘制可编辑正文、行号和本地关键词高亮。正文绘制完成并进入下一帧后，才启动后台括号匹配与作用域分析，并启用折叠标记、缩进引导线和作用域吸顶。菜单命令和查找输入框按需创建，语言服务仍由用户触发。
 
-- `main.kt` 和 `EditorWindow.kt` 用 Compose Desktop 实现窗口、菜单、工具栏、查找、补全、状态栏。`Dialogs.kt` 和 `Settings.kt` 用 Compose 实现文件选择、覆盖确认和设置。Compose Desktop JVM 在底层使用 AWT 窗口和 Skiko 桥接，应用源码不直接调用 AWT 或 Swing 控件。
+- `DesktopApplication.kt` 和 `EditorWindow.kt` 用 Compose Desktop 实现窗口、菜单、工具栏、查找、补全、状态栏。`Dialogs.kt` 和 `SettingsWindow.kt` 用 Compose 实现文件选择、覆盖确认和设置。Compose Desktop JVM 在底层使用 AWT 窗口和 Skiko 桥接，应用源码不直接调用 AWT 或 Swing 控件。
 - `UnifiedTextBox.kt` 统一处理鼠标、键盘、输入法、滚轮和滚动条。光标处的 Compose `BasicTextField` 只保存输入法正在组合的内容。确认输入后写入唯一的文档模型。文件大小、行数和行长均不会切换编辑器。
 - `SkiaLines.kt` 在 Compose Canvas 中使用 Skia Paragraph 绘制当前视口的正文、高亮、选区、光标、诊断和行号。鼠标命中和光标定位复用相同的段落排版结果。缓存最多 512 个段落，默认使用 Skia 软件渲染。
-- `DocumentState.kt` 管理光标、选区、撤销、重做和视口。`TextFile.kt` 与 `Pieces.kt` 负责按需读取、编辑版本和流式保存。`CodeSupport.kt` 在启用语言服务时转换文档字节偏移与 LSP 使用的 UTF-16 位置。
+- `DocumentState.kt` 管理光标、选区、撤销、重做和视口。`TextFile.kt` 与 `Pieces.kt` 负责按需读取、编辑版本和流式保存。`LanguageSnapshot.kt` 在启用语言服务时转换文档字节偏移与 LSP 使用的 UTF-16 位置。
 
 ## 使用
 
@@ -119,14 +138,14 @@ Ctrl+H 打开替换栏，点 `.*` 开启 JVM 正则表达式，`Aa` 控制大小
 
 服务以当前文件所在目录作为工作区，并接收文档内容和未保存的更新。只对信任的项目启动可信的服务器。切换文件、关闭窗口或选择“停止语言服务”时结束对应会话。LSP 需要完整文档快照，因此仅对不超过 2 MiB 的文件启用。超过此限制时保留本地着色和全部编辑操作。
 
-运行常规测试时无需外部服务器。已安装支持补全、悬停、定义及诊断的 pylsp 时，设置 `$env:MTE_TEST_PYLSP = '1'` 并执行 `.\gradlew.bat :desktopApp:test --tests '*LanguageTest' --rerun-tasks` 可运行真实进程集成测试。
+运行常规测试时无需外部服务器。已安装支持补全、悬停、定义及诊断的 pylsp 时，设置 `$env:MTE_TEST_PYLSP = '1'` 并执行 `.\gradlew.bat :shared:jvmTest --tests '*LanguageTest' --rerun-tasks` 可运行真实进程集成测试。
 
 ## 构建和安装
 
 开发使用 JDK 21 和仓库中的 Gradle Wrapper。Windows x64 的优化打包还需要 JDK 25。脚本优先使用指定的 `-Jdk25` 或 `JAVA25_HOME`，也会检查 `JAVA_HOME` 和当前用户默认 Gradle 目录的 JDK 缓存。打包后自带 Java 运行时。
 
 ```powershell
-.\gradlew.bat :shared:jvmTest :desktopApp:test
+.\gradlew.bat :shared:jvmTest
 .\windows\install.ps1
 ```
 
@@ -181,8 +200,8 @@ Ctrl+H 打开替换栏，点 `.*` 开启 JVM 正则表达式，`Aa` 控制大小
 
 ```powershell
 $env:MTE_BENCH_FILE = 'D:\logs\test.log'
-.\gradlew.bat :desktopApp:test --tests '*DocumentTest' --rerun-tasks
-Get-Content desktopApp\build\test-results\test\*DocumentTest*.xml
+.\gradlew.bat :shared:jvmTest --tests '*DocumentTest' --rerun-tasks
+Get-Content shared\build\test-results\jvmTest\*DocumentTest*.xml
 ```
 
 ## 参考资料
