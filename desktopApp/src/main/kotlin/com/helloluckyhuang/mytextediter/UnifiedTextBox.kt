@@ -143,9 +143,10 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
     val hoveredSticky by remember(lines) {
         derivedStateOf { if (pointer.isSpecified) lines.stickyIndex(pointer) else -1 }
     }
-    val overAction by remember(lines) {
-        derivedStateOf { hoveredSticky >= 0 || (pointer.isSpecified && lines.foldAt(pointer) != null) }
+    val hoveredFold by remember(lines) {
+        derivedStateOf { if (pointer.isSpecified) lines.foldAt(pointer) else null }
     }
+    val overAction = hoveredSticky >= 0 || hoveredFold != null
     LaunchedEffect(doc, doc.animating) {
         var last = 0L
         while (doc.animating) withFrameNanos { now ->
@@ -161,7 +162,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                 Canvas(Modifier.fillMaxSize()) {
                     if (doc.uses(lines)) {
                         drawIntoCanvas {
-                            lines.draw(it.skiaCanvas, doc, active && visible, editor.code?.problems.orEmpty(), hoveredSticky)
+                            lines.draw(it.skiaCanvas, doc, active && visible, editor.code?.problems.orEmpty(), hoveredSticky, hoveredFold)
                         }
                         trace?.painted(false)
                         if (!firstPaint.isCompleted) firstPaint.complete(Unit)
@@ -187,7 +188,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                                     if (e.buttons.isSecondaryPressed) {
                                         menu = IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
                                     } else if (e.buttons.isPrimaryPressed) {
-                                        val header = lines.foldAt(pos)
+                                        val header = lines.foldAt(pos)?.header
                                         if (header != null) {
                                             down = false
                                             auto = 0

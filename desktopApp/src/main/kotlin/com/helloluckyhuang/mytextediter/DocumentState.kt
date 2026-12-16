@@ -91,8 +91,18 @@ internal class DocumentState(
     var featuresReady by mutableStateOf(false)
         private set
     private var structure by mutableStateOf<CodeStructure?>(null)
-    var folds by mutableStateOf(listOf<Block>())
-        private set
+    // Keep all collapsed headers in document order. Only outermost ranges
+    // participate in paging, line numbering and hit testing.
+    private class FoldState(val all: List<Block>) {
+        val visible = buildList<Block> {
+            for (block in all) {
+                if (isEmpty() || block.header >= last().end) add(block)
+            }
+        }
+        fun without(block: Block) = FoldState(all - block)
+    }
+    private var foldState by mutableStateOf(FoldState(emptyList()))
+    val folds get() = foldState.visible
     private var analysis: Job? = null
     private var analyzed: TextFile? = null
     fun enableFeatures() {
@@ -145,22 +155,34 @@ internal class DocumentState(
     fun finishFold() { foldMotion = null }
 
     fun blockAt(at: Long) = folds.firstOrNull { it.header == at } ?: structure?.blocks?.get(at)
-    fun toggleFold(at: Long = caret) = enqueue {
-        val header = if (loaded(at)) sourcePage.rows[sourcePage.index(at)].offset else at
-        val block = blockAt(header) ?: structure?.enclosing(at, 1)?.lastOrNull()
-            ?: return@enqueue report("当前位置没有可折叠的作用域")
+    fun toggleFold(clickedHeader: Long? = null) = enqueue {
+        val block = if (clickedHeader != null) {
+            // A queued click can outlive its row when an ancestor closes.
+            if (!loaded(clickedHeader) || sourcePage.rows[sourcePage.index(clickedHeader)].offset != clickedHeader) return@enqueue
+            blockAt(clickedHeader) ?: return@enqueue
+        } else {
+            val header = if (loaded(caret)) sourcePage.rows[sourcePage.index(caret)].offset else caret
+            blockAt(header) ?: structure?.enclosing(caret, 1)?.lastOrNull()
+                ?: return@enqueue report("当前位置没有可折叠的作用域")
+        }
         val before = FoldView(page, sourcePage, folds, firstLine, top, pixelOffset)
-        val next = if (block in folds) folds - block else
-            (folds.filterNot { it.header in block.body until block.end } + block).sortedBy { it.header }
-        caret = block.header
-        mark = caret
-        readCaret(caret, next, FoldMotion(block, before, block in folds))
+        val expanding = block in folds
+        val next = if (expanding) foldState.without(block)
+            else FoldState((foldState.all + block).sortedBy { it.header })
+        // Gutter and placeholder clicks should not steal an unrelated selection.
+        val keepViewport = clickedHeader != null
+        if (!keepViewport || (!expanding && (caret in block.body until block.end || mark in block.body until block.end))) {
+            caret = block.header
+            mark = caret
+            upstream = false
+            desiredX = null
+        }
+        readCaret(block.header, next, FoldMotion(block, before, expanding), keepViewport)
     }
 
     fun unfold() = enqueue {
         if (folds.isNotEmpty()) {
-            folds = emptyList()
-            readCaret(caret)
+            readCaret(caret, FoldState(emptyList()))
         }
     }
 
@@ -340,7 +362,8 @@ internal class DocumentState(
         (at < page.rows.last().end || page.rows.last().end == file.size && at <= file.size)
 
     private fun readCaret(
-        at: Long, collapsed: List<Block> = folds, motion: FoldMotion? = null, resume: (() -> Unit)? = null
+        at: Long, collapsed: FoldState = foldState, motion: FoldMotion? = null,
+        keepViewport: Boolean = false, resume: (() -> Unit)? = null
     ) {
         halt()
         val oldOffset = offset
@@ -349,16 +372,20 @@ internal class DocumentState(
         loadingEdit = true
         editingJob = scope.launch {
             try {
-                val source = withContext(Dispatchers.IO) { snapshot.visiblePage(at, collapsed) }
+                val source = withContext(Dispatchers.IO) { snapshot.visiblePage(at, collapsed.visible) }
                 val fresh = project(source, snapshot)
                 if (stopped) return@launch
                 val i = fresh.index(oldOffset)
-                folds = collapsed
+                foldState = collapsed
                 showPage(source, fresh)
                 position = if (oldOffset in fresh.rows.first().offset..fresh.rows.last().end) i + fraction
                     else max(0.0, fresh.index(at) - visibleRows / 2.0)
                 loadingEdit = false
-                reveal()
+                if (keepViewport) {
+                    lastReported = -1
+                    refresh()
+                    resetBlink()
+                } else reveal()
                 if (motion != null && motion.block.header >= motion.before.page.rows[motion.before.top].offset &&
                     motion.before.page.index(motion.block.header) - motion.before.top <= visibleRows) {
                     foldMotion = motion
@@ -395,8 +422,7 @@ internal class DocumentState(
         caret = to
         if (!extend) mark = to
         if (folds.any { to in it.body until it.end }) {
-            folds = folds.filterNot { to in it.body until it.end }
-            readCaret(to)
+            readCaret(to, FoldState(foldState.all.filterNot { to in it.body until it.end }))
         } else if (!loaded(to)) readCaret(to)
         else if (show) reveal() else {
             lastReported = -1
@@ -457,7 +483,10 @@ internal class DocumentState(
                 Key.MoveHome -> row.offset
                 Key.MoveEnd -> row.atColumn(row.text.length, file.charset)
                 Key.DirectionLeft -> if (!extend && start < end) start else adjacent(current, index, true, ctrl)
-                Key.DirectionRight -> if (!extend && start < end) end else adjacent(current, index, false, ctrl)
+                Key.DirectionRight -> if (!extend && start < end) end else {
+                    val next = adjacent(current, index, false, ctrl)
+                    folds.firstOrNull { it.body == next }?.end ?: next
+                }
                 else -> {
                     val dx = desiredX ?: metrics.xAt(row, row.column(caret, file.charset))
                     desiredX = dx
@@ -479,15 +508,15 @@ internal class DocumentState(
         }
     }
 
-    private data class Revision(val file: TextFile, val caret: Long, val mark: Long, val collapsed: List<Block>)
-    private fun state() = Revision(file, caret, mark, folds)
+    private data class Revision(val file: TextFile, val caret: Long, val mark: Long, val collapsed: FoldState)
+    private fun state() = Revision(file, caret, mark, foldState)
     private val undoStack = ArrayDeque<Revision>()
     private val redoStack = ArrayDeque<Revision>()
 
     private fun applyState(revision: Revision) {
         numbering?.cancel()
         reflow?.cancel()
-        folds = revision.collapsed
+        foldState = revision.collapsed
         file = revision.file
         upstream = false
         caret = revision.caret
@@ -530,7 +559,7 @@ internal class DocumentState(
 
     private fun commit(updated: TextFile, cursor: Long, anchor: Long, from: Long, to: Long) {
         val delta = updated.size - file.size
-        val keep = folds.mapNotNull {
+        val keep = foldState.all.mapNotNull {
             when {
                 it.end < from -> it
                 it.header > to -> it.copy(header = it.header + delta, body = it.body + delta, end = it.end + delta)
@@ -540,7 +569,7 @@ internal class DocumentState(
         if (undoStack.size >= 1000) undoStack.removeFirst()
         undoStack.addLast(state())
         redoStack.clear()
-        applyState(Revision(updated, cursor, anchor, keep))
+        applyState(Revision(updated, cursor, anchor, FoldState(keep)))
     }
 
     fun insert(value: String) = enqueue { insertNow(value) }
@@ -555,11 +584,16 @@ internal class DocumentState(
     fun erase(backwards: Boolean) = enqueue {
         if (start < end) replace(start, end, "")
         else atCaret { row, i ->
-            if (backwards && i > 0 && caret == row.offset && page.rows[i - 1].end < caret) {
-                unfold()
+            val col = row.column(caret, file.charset)
+            val boundary = when {
+                backwards && i > 0 && caret == row.offset -> folds.firstOrNull { it.end == caret }
+                !backwards && col == row.text.length -> folds.firstOrNull { it.body == row.end }
+                else -> null
+            }
+            if (boundary != null) {
+                readCaret(caret, foldState.without(boundary))
                 return@atCaret
             }
-            val col = row.column(caret, file.charset)
             if (Appearance.current.pairs && backwards && col > 0 && col < row.text.length && row.text[col - 1].partner() == row.text[col]) {
                 replace(caret - unitBytes, caret + unitBytes, "")
                 return@atCaret

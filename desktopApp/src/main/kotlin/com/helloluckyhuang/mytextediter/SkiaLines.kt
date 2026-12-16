@@ -7,6 +7,7 @@ import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
+import org.jetbrains.skia.RRect
 import org.jetbrains.skia.paragraph.*
 import kotlin.math.*
 
@@ -147,7 +148,8 @@ internal class SkiaLines(
         return x to ((i - doc.top) * lineHeight - doc.pixelOffset)
     }
 
-    private data class Target(val header: Long, val left: Float, val right: Float, val top: Float, val bottom: Float)
+    data class FoldHit(val header: Long, val placeholder: Boolean)
+    private data class Target(val hit: FoldHit, val left: Float, val right: Float, val top: Float, val bottom: Float)
     private var stickyHeight by mutableIntStateOf(0)
     fun stickyIndex(point: Offset): Int =
         if (point.y >= 0 && point.y < stickyHeight) point.y.toInt() / lineHeight else -1
@@ -155,11 +157,11 @@ internal class SkiaLines(
     private var targets by mutableStateOf(emptyList<Target>())
     fun foldAt(point: Offset) = targets.firstOrNull {
         point.x >= it.left && point.x < it.right && point.y >= it.top && point.y < it.bottom
-    }?.header
+    }?.hit
 
-    private fun arrow(canvas: Canvas, x: Float, y: Float, open: Float) {
+    private fun arrow(canvas: Canvas, x: Float, y: Float, open: Float, hovered: Boolean) {
         val unit = min(density, lineHeight / 14f)
-        paint.color = 0xFF456478.toInt()
+        paint.color = if (hovered) 0xFF006BB3.toInt() else 0xFF456478.toInt()
         paint.strokeWidth = 2f * unit
         canvas.save()
         canvas.translate(x, y)
@@ -169,7 +171,7 @@ internal class SkiaLines(
         canvas.restore()
     }
 
-    fun draw(canvas: Canvas, doc: DocumentState, blink: Boolean, problems: List<Mark>, hoveredSticky: Int = -1) {
+    fun draw(canvas: Canvas, doc: DocumentState, blink: Boolean, problems: List<Mark>, hoveredSticky: Int = -1, hoveredFold: FoldHit? = null) {
         val motion = doc.foldMotion
         if (motion == null) bodyStates = null
         else if (bodyStates == null) bodyStates = Continuations()
@@ -202,6 +204,7 @@ internal class SkiaLines(
             val tag = layout(label, label = true)
             tag.paint(canvas, left - 3 * pad - tag.maxIntrinsicWidth, y + (h - tag.height) / 2)
         }
+        val bodyFolds = if (motion == null) emptyMap() else (opened?.folds ?: doc.folds).associateBy { it.body }
         val cursorIndex = if (!doc.loaded(doc.caret)) -1 else closed?.page?.index(doc.caret) ?: doc.caretIndex
         val collapsed = closed?.folds ?: doc.folds
         val folds = if (collapsed.isEmpty()) emptyMap() else collapsed.associateBy { it.body }
@@ -211,9 +214,9 @@ internal class SkiaLines(
             else -> 1f - motion.progress
         }
 
-        fun drawRow(page: Page, source: Page, i: Int, y: Float, number: Long?, body: Boolean = false) {
+        fun drawRow(page: Page, source: Page, i: Int, y: Float, number: Long?, body: Boolean = false, clipBottom: Float = y + h) {
             val row = page.rows[i]
-            val cursor = !body && i == cursorIndex
+            val cursor = if (body) doc.loaded(doc.caret) && page === doc.page && i == doc.caretIndex else i == cursorIndex
             val label = when {
                 row.continued -> "↳"
                 number != null -> number.toString()
@@ -228,12 +231,13 @@ internal class SkiaLines(
             if (block != null) {
                 val open = when {
                     block === motion?.block -> openness
-                    block in doc.folds -> 0f
+                    (if (body) bodyFolds else folds)[block.body]?.header == block.header -> 0f
                     else -> 1f
                 }
-                arrow(canvas, left - 2 * pad, y + h / 2, open)
-                if (!body && (motion == null || block === motion.block)) {
-                    hits.add(Target(block.header, left - 3 * pad, left - pad, max(pinnedBottom.toFloat(), y), y + h))
+                val hit = FoldHit(block.header, false)
+                arrow(canvas, left - 2 * pad, y + h / 2, open, hit == hoveredFold)
+                if (!body || motion?.expanding == true) {
+                    hits.add(Target(hit, left - 3 * pad, left - pad, max(pinnedBottom.toFloat(), y), clipBottom))
                 }
             }
             canvas.save()
@@ -274,14 +278,18 @@ internal class SkiaLines(
                 highlight(match.second)
             }
             paragraph.paint(canvas, origin, y + (h - paragraph.height) / 2)
-            val folded = if (body) opened?.folds?.find { it.body == row.end } else folds[row.end]
+            val folded = (if (body) bodyFolds else folds)[row.end]
             if (folded != null && folded != motion?.block) {
                 val note = layout(" …  ${folded.hidden} 行 ", label = true)
                 val w = note.maxIntrinsicWidth + 4 * density
                 val x = origin + paragraph.maxIntrinsicWidth + 4 * density
-                fill(x, y + density, w, h - 2 * density, 0xFFE2EDF5.toInt())
+                val hit = FoldHit(folded.header, true)
+                paint.color = if (hit == hoveredFold) 0xFFBEDDF6.toInt() else 0xFFE2EDF5.toInt()
+                canvas.drawRRect(RRect.makeXYWH(x, y + density, w, h - 2 * density, 4 * density), paint)
                 note.paint(canvas, x + 2 * density, y + (h - note.height) / 2)
-                if (motion == null) hits.add(Target(folded.header, max(left - pad, x), x + w, max(pinnedBottom.toFloat(), y), y + h))
+                if (!body || motion?.expanding == true) {
+                    hits.add(Target(hit, max(left - pad, x), x + w, max(pinnedBottom.toFloat(), y), clipBottom))
+                }
             }
             for (mark in problems) if (mark.start < row.end && mark.end > row.offset) {
                 val a = x(mark.start)
@@ -338,10 +346,10 @@ internal class SkiaLines(
                 for (j in start until limit) {
                     val dy = (j - start) * h
                     if (dy >= gap) break
-                    drawRow(expanded, fullSource, j, y + dy, bodyNumber, body = true)
+                    drawRow(expanded, fullSource, j, y + dy, bodyNumber, body = true, clipBottom = y + min(gap, dy + h))
                     val line = expanded.rows[j]
                     if (line.delimiter.isNotEmpty()) {
-                        val hidden = opened?.folds?.find { it.body == line.end }?.hidden ?: 0
+                        val hidden = bodyFolds[line.end]?.hidden ?: 0
                         bodyNumber = bodyNumber?.plus(1 + hidden)
                     }
                 }

@@ -145,6 +145,7 @@ internal class CodeStructure(private val entire: Boolean) {
                 if (limit <= 0) break
                 if (row.editable) visit(row.text, row.offset, row.end)
                 if (row.delimiter.isNotEmpty()) line += 1 + (folds.firstOrNull { it.body == row.end }?.hidden ?: 0)
+                else if (row.end == file.size && row.offset < row.end) line++
             }
             if (lang == "python" && limit > 0 && (entire || source.rows.last().end == file.size))
                 finishIndent(-1, file.size)
