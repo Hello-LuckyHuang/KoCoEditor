@@ -35,7 +35,7 @@ internal fun EditorDialog(editor: Editor, prompt: Prompt) {
             SettingsWindow(editor)
             return
         }
-        is Prompt.Choose -> if (prompt.save) "另存为" else "打开文件"
+        is Prompt.Choose -> if (prompt.folder) "打开文件夹" else if (prompt.save) "另存为" else "打开文件"
         is Prompt.Configure -> if (prompt.server) "语言服务器配置" else "关键词高亮"
         is Prompt.Confirm -> "保存更改"
         is Prompt.Message -> "操作提示"
@@ -114,7 +114,7 @@ private fun ColumnScope.FilesPanel(editor: Editor, prompt: Prompt.Choose) {
         confirmation = null
         if (!prompt.save) name.setTextAndPlaceCursorAtEnd("")
     }
-    fun choose(value: String) {
+    fun choose(value: String, acceptDir: Boolean = false) {
         if (value.isBlank() || checking) return
         checking = true
         scope.launch {
@@ -122,7 +122,9 @@ private fun ColumnScope.FilesPanel(editor: Editor, prompt: Prompt.Choose) {
                 val path = dir.resolve(value).normalize()
                 val (folder, exists) = withContext(Dispatchers.IO) { Files.isDirectory(path) to Files.exists(path) }
                 when {
+                    folder && acceptDir -> { editor.dismiss(); prompt.accept(path) }
                     folder -> go(path)
+                    prompt.folder -> error = "请选择文件夹"
                     !prompt.save && !exists -> error = "文件不存在"
                     prompt.save && exists && confirmation != path -> {
                         confirmation = path
@@ -134,7 +136,7 @@ private fun ColumnScope.FilesPanel(editor: Editor, prompt: Prompt.Choose) {
             finally { checking = false }
         }
     }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { if (!prompt.folder) focus.requestFocus() }
     LaunchedEffect(dir) {
         entries = emptyList()
         error = ""
@@ -142,8 +144,9 @@ private fun ColumnScope.FilesPanel(editor: Editor, prompt: Prompt.Choose) {
         try {
             entries = withContext(Dispatchers.IO) {
                 Files.newDirectoryStream(dir).use { stream ->
-                    stream.map { file ->
+                    stream.mapNotNull { file ->
                         val folder = Files.isDirectory(file)
+                        if (prompt.folder && !folder) return@mapNotNull null
                         Entry(file, folder, if (folder) 0 else runCatching { Files.size(file) }.getOrDefault(0L))
                     }.sortedWith(compareByDescending<Entry> { it.folder }.thenBy { it.path.fileName.toString().lowercase() })
                 }
@@ -185,13 +188,16 @@ private fun ColumnScope.FilesPanel(editor: Editor, prompt: Prompt.Choose) {
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Label("文件名")
-        LaunchedEffect(name.text) { confirmation = null; error = "" }
-        Field(name, Modifier.weight(1f).focusRequester(focus), submit = { choose(name.text.toString()) })
+        if (prompt.folder) Label("当前文件夹    $dir", Modifier.weight(1f)) else {
+            Label("文件名")
+            LaunchedEffect(name.text) { confirmation = null; error = "" }
+            Field(name, Modifier.weight(1f).focusRequester(focus), submit = { choose(name.text.toString()) })
+        }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Label(error, Modifier.weight(1f), Syntax.ERROR)
         ButtonText("取消", onClick = editor::dismiss)
-        ButtonText(if (confirmation != null) "确认覆盖" else if (prompt.save) "保存" else "打开", primary = true) { choose(name.text.toString()) }
+        if (prompt.folder) ButtonText("打开此文件夹", primary = true) { choose(address.text.toString(), true) }
+        else ButtonText(if (confirmation != null) "确认覆盖" else if (prompt.save) "保存" else "打开", primary = true) { choose(name.text.toString()) }
     }
 }

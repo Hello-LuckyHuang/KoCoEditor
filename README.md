@@ -9,7 +9,7 @@ Windows x64 桌面文本编辑器。项目用 Kotlin、Compose Desktop 和 Skia�
 | 模块与源集 | 职责 |
 | --- | --- |
 | [desktopApp](desktopApp/src/main/kotlin/main.kt) | 将命令行参数传给 `launchEditor`。Gradle 配置保留 Windows 启动类、JVM 参数和发行包设置。 |
-| [shared/commonMain](shared/src/commonMain/kotlin) | 通用 Compose 控件、工具栏、图标、选区和编辑数据、设置模型、搜索选项、语法着色及括号规则。 |
+| [shared/commonMain](shared/src/commonMain/kotlin) | 通用 Compose 控件、图标、选区和编辑数据、设置模型、搜索选项、语法着色及括号规则。 |
 | [shared/jvmMain](shared/src/jvmMain/kotlin) | 桌面窗口和输入、编辑器状态、文件读写、Skia 渲染、JVM 正则和 LSP。 |
 | [shared/jvmTest](shared/src/jvmTest/kotlin) | 编辑器、渲染、语言服务、文件存储的 JVM 测试。 |
 
@@ -21,22 +21,45 @@ Windows x64 桌面文本编辑器。项目用 Kotlin、Compose Desktop 和 Skia�
 - `text` 负责文件存储、分页、字节偏移、字素和列坐标换算。`search` 负责搜索选项与正则匹配。
 - `language` 放语言识别与着色规则，`language.lsp` 放协议、快照及服务器配置。`settings` 管理设置数据与持久化。
 
+- `workspace` 负责标签和工作区生命周期、文件树、目录监听、会话与跨文件搜索。`ui.explorer` 提供项目侧栏和工作区搜索窗口。
+
 ## 编辑器结构
 
 主窗口首帧直接绘制可编辑正文、行号和本地关键词高亮。正文绘制完成并进入下一帧后，才启动后台括号匹配与作用域分析，并启用折叠标记、缩进引导线和作用域吸顶。菜单命令和查找输入框按需创建，语言服务仍由用户触发。
 
-- `DesktopApplication.kt` 和 `EditorWindow.kt` 用 Compose Desktop 实现窗口、菜单、工具栏、查找、补全、状态栏。`Dialogs.kt` 和 `SettingsWindow.kt` 用 Compose 实现文件选择、覆盖确认和设置。Compose Desktop JVM 在底层使用 AWT 窗口和 Skiko 桥接，应用源码不直接调用 AWT 或 Swing 控件。
+- `DesktopApplication.kt` 和 `EditorWindow.kt` 用 Compose Desktop 实现窗口、菜单、标签栏、查找、补全、状态栏。`Dialogs.kt` 和 `SettingsWindow.kt` 用 Compose 实现文件选择、覆盖确认和设置。Compose Desktop JVM 在底层使用 AWT 窗口和 Skiko 桥接，应用源码不直接调用 AWT 或 Swing 控件。
 - `UnifiedTextBox.kt` 统一处理鼠标、键盘、输入法、滚轮和滚动条。光标处的 Compose `BasicTextField` 只保存输入法正在组合的内容。确认输入后写入唯一的文档模型。文件大小、行数和行长均不会切换编辑器。
 - `SkiaLines.kt` 在 Compose Canvas 中使用 Skia Paragraph 绘制当前视口的正文、高亮、选区、光标、诊断和行号。鼠标命中和光标定位复用相同的段落排版结果。缓存最多 512 个段落，默认使用 Skia 软件渲染。
 - `DocumentState.kt` 管理光标、选区、撤销、重做和视口。`TextFile.kt` 与 `Pieces.kt` 负责按需读取、编辑版本和流式保存。`LanguageSnapshot.kt` 在启用语言服务时转换文档字节偏移与 LSP 使用的 UTF-16 位置。
 
 ## 使用
 
+### 标签和工作区
+
+从右键打开单个文件时默认收起侧栏。选择“工作区 → 打开文件夹”，导航到目录后点击“打开此文件夹”。每个窗口管理一个根目录。拖动侧栏右边缘可调整宽度。关闭文件夹保留标签。关闭带工作区的窗口时，保存最近一次根目录、侧栏宽度、展开目录、磁盘文件及光标位置到本地 `workspace.properties`，使用“工作区 → 恢复上次工作区”手动载入。未保存文本不写入会话。
+
+- 单击文件打开，双击固定。标签支持拖动排序、中键关闭、右键批量关闭和滚轮横向滚动。固定标签不参与批量关闭。Ctrl+Shift+T 从磁盘重新打开已关闭的文件。每个标签独立维护选区、滚动位置和编辑历史。
+- 项目树按需加载，按方向键导航，输入字符按前缀定位。Ctrl 或 Shift 多选，F2 重命名，F5 刷新，Delete 确认后移入 Windows 回收站。右键支持新建、复制路径、剪切、复制、粘贴、属性、终端和系统打开。文件剪贴板在当前项目树内有效。将项目拖到文件夹上可移动，按 Ctrl 松开可复制。文件名冲突不会覆盖。移动或重命名前请先保存相关标签，删除前请先关闭。
+- 后台监听展开目录和已打开文件的父目录。磁盘文件发生变化时，标签内会提示重新加载。分块读取依赖原始文件，外部改写后无法保证恢复所有未保存内容。避免同时使用多个程序修改同一文件。
+
+### 工作区查找与替换
+
+Ctrl+P 按相对路径进行模糊匹配。Ctrl+Shift+F 和 Ctrl+Shift+H 在磁盘文件中搜索，支持正则、大小写、全词、逗号分隔的包含与排除模式，例如 `*.kt,*.java`。默认排除常见构建目录，支持各层 `.gitignore` 的常用通配规则和例外规则，不跟随符号链接。上下键选择结果，Enter 跳转。后台搜索可停止。
+
+内容搜索跳过超过 8 MiB、含空字符、无法解码或访问失败的文件。快速打开最多列出 400 项，内容预览每个文件最多 200 处，总计约 3000 处。结果被截断时需缩小范围才能替换。匹配文件如有未保存修改，请先保存再搜索。写入前会再次核对文件版本，按文件原编码保存。批量替换需二次确认，逐文件写入，无法跨文件撤销。跳过或失败的文件不影响已经完成的写入。
+
+### 常用操作
+
 右键单个文件，选择 **用 MyTextEditer 打开**。Windows 11 上如果一级菜单中没有该命令，打开“显示更多选项”。注册仅写入当前用户的 `HKCU\Software\Classes\*\shell\MyTextEditer`，不改变默认打开方式。
 
 | 操作 | 快捷键或鼠标 |
 | --- | --- |
-| 新建窗口、打开、保存、另存为 | Ctrl+N、Ctrl+O、Ctrl+S、Ctrl+Shift+S |
+| 新建标签、新建窗口 | Ctrl+N、Ctrl+Shift+N |
+| 打开、保存、另存为 | Ctrl+O、Ctrl+S、Ctrl+Shift+S |
+| 打开文件夹、切换项目侧栏 | Ctrl+Shift+O、Alt+1 或 Ctrl+B |
+| 下一标签、上一标签 | Ctrl+Tab、Ctrl+Shift+Tab |
+| 恢复已关闭文件 | Ctrl+Shift+T |
+| 工作区快速打开、查找、替换 | Ctrl+P、Ctrl+Shift+F、Ctrl+Shift+H |
 | 撤销、重做 | Ctrl+Z、Ctrl+Y |
 | 查找、下一处、上一处、关闭查找 | Ctrl+F、F3、Shift+F3、Esc |
 | 添加、移除光标 | Alt+单击 |
@@ -56,7 +79,7 @@ Windows x64 桌面文本编辑器。项目用 Kotlin、Compose Desktop 和 Skia�
 | 增加或减少选区缩进 | Tab、Shift+Tab |
 | 切换行注释、复制到下一行、删除行 | Ctrl+/、Ctrl+D、Ctrl+Shift+L |
 | 将当前行或选中的行上移、下移 | Alt+↑、Alt+↓ |
-| 设定窗口内的高亮关键词 | Ctrl+Shift+K |
+| 设定当前标签的高亮关键词 | Ctrl+Shift+K |
 | 代码补全 | Ctrl+J 或 Ctrl+Space |
 | 查看说明、转到定义、下一条诊断 | F1、F12、F8 |
 | 行首、行尾，文件开头、结尾 | Home、End，Ctrl+Home、Ctrl+End |
@@ -66,7 +89,7 @@ Windows x64 桌面文本编辑器。项目用 Kotlin、Compose Desktop 和 Skia�
 | 水平滚动 | Shift+滚轮 |
 | 打开设置 | Ctrl+, |
 | 临时放大、缩小、恢复设置中的字号 | Ctrl+=、Ctrl+-、Ctrl+0，也可按住 Ctrl 滚动滚轮 |
-| 关闭窗口 | Ctrl+W |
+| 关闭标签、关闭窗口 | Ctrl+W、Ctrl+Shift+W |
 
 左栏显示从 1 开始的实际行号。首次跳到尚未建立索引的远处时，正文先显示，左栏暂时留空，后台按每 128 KiB 一个检查点统计换行并自动补全行号。↳ 代表超长行的显示续段，保存时不会插入额外换行。查找默认按大小写匹配字面文本，包含未保存的修改。从当前选区或光标向前、向后循环查找。打开查找时自动带入当前已加载行内不超过 4096 字节的选区。
 
@@ -76,7 +99,7 @@ Home 在首个非空白字符与行首之间切换。Tab 对齐到下一个四�
 
 ## 字体和自动换行
 
-点击工具栏右侧的“设置”，或选择“查看 → 设置”。左栏选择分类，右栏调整具体选项。Ctrl+Tab 和 Ctrl+Shift+Tab 可切换分类，保留未保存的修改。
+按 Ctrl+, 或选择“查看 → 设置”。左栏选择分类，右栏调整具体选项。Ctrl+Tab 和 Ctrl+Shift+Tab 可切换分类，保留未保存的修改。
 
 按 Ctrl+F 聚焦左栏的“搜索设置”。输入设置名、说明文字或关键词（例如“空格”“粘性滚动”“word wrap”），右栏按分类显示可直接修改的匹配项。多个关键词用空格分隔。按 Esc 清空搜索并回到原分类。右栏的“搜索系统字体”仅过滤字体列表。
 
@@ -117,7 +140,7 @@ Ctrl+H 打开替换栏，点 `.*` 开启 JVM 正则表达式，`Aa` 控制大小
 
 ## 代码与关键词高亮
 
-文件扩展名决定本地着色规则。支持 Kotlin、Python、Java、C/C++、JavaScript、TypeScript、Go、Rust、SQL、JSON 等常见代码和配置格式。日志按 ERROR、WARN、INFO 等级着色。普通文本也可通过“代码 → 关键词高亮”指定词语，每行一个，按字面区分大小写匹配。设置仅在当前窗口有效，清空列表可取消。颜色不会写入文件，也不会产生撤销记录。
+文件扩展名决定本地着色规则。支持 Kotlin、Python、Java、C/C++、JavaScript、TypeScript、Go、Rust、SQL、JSON 等常见代码和配置格式。日志按 ERROR、WARN、INFO 等级着色。普通文本也可通过“代码 → 关键词高亮”指定词语，每行一个，按字面区分大小写匹配。设置仅在当前标签有效，清空列表可取消。颜色不会写入文件，也不会产生撤销记录。
 
 本地高亮不依赖外部程序。在当前读取窗口内追踪多行注释和字符串。远距离定位后，起点在读取范围外的多行注释、字符串和被超长行切断的关键词可能着色不完整。
 
@@ -136,7 +159,7 @@ Ctrl+H 打开替换栏，点 `.*` 开启 JVM 正则表达式，`Aa` 控制大小
 }
 ```
 
-服务以当前文件所在目录作为工作区，并接收文档内容和未保存的更新。只对信任的项目启动可信的服务器。切换文件、关闭窗口或选择“停止语言服务”时结束对应会话。LSP 需要完整文档快照，因此仅对不超过 2 MiB 的文件启用。超过此限制时保留本地着色和全部编辑操作。
+服务以当前文件所在目录作为工作区，并接收文档内容和未保存的更新。只对信任的项目启动可信的服务器。关闭对应标签、关闭窗口或选择“停止语言服务”时结束对应会话。LSP 需要完整文档快照，因此仅对不超过 2 MiB 的文件启用。超过此限制时保留本地着色和全部编辑操作。
 
 运行常规测试时无需外部服务器。已安装支持补全、悬停、定义及诊断的 pylsp 时，设置 `$env:MTE_TEST_PYLSP = '1'` 并执行 `.\gradlew.bat :shared:jvmTest --tests '*LanguageTest' --rerun-tasks` 可运行真实进程集成测试。
 
@@ -170,7 +193,7 @@ Ctrl+H 打开替换栏，点 `.*` 开启 JVM 正则表达式，`Aa` 控制大小
 .\windows\measure-cold.ps1 -File 'D:\logs\test.log' -Count 5
 ```
 
-计时从调用 Windows Shell 的 MyTextEditer 命令前开始，含进程创建和 JVM 初始化。MainMs 为进入应用入口的时间，DocumentMs 为正文组件首次绘制的时间，ToolbarMs 为 Compose 工具栏首次绘制的时间。ReadyMs 在两者绘制完成后再等到下一个 Compose 帧时钟回调。单位均为毫秒。测量不含打开右键菜单的时间和显示器合成延迟。每次都创建新进程，保留 Windows 文件系统缓存，不模拟刚开机的磁盘状态。
+计时从调用 Windows Shell 的 MyTextEditer 命令前开始，含进程创建和 JVM 初始化。MainMs 为进入应用入口的时间，DocumentMs 为正文组件首次绘制的时间，ToolbarMs 沿用旧字段名，现在记录标签栏首次绘制的时间。ReadyMs 在两者绘制完成后再等到下一个 Compose 帧时钟回调。单位均为毫秒。测量不含打开右键菜单的时间和显示器合成延迟。每次都创建新进程，保留 Windows 文件系统缓存，不模拟刚开机的磁盘状态。
 
 2026-12-16 本机 Windows x64 使用同一份 1 GiB 中英文日志，每行 128 字节，启用日志高亮，未启动 LSP。保留 Skia 软件渲染，在应用启动参数中加入 `-Dsun.java2d.d3d=false`，避免窗口宿主额外初始化 Java2D 的 Direct3D 设备。该参数仅作用于编辑器进程。两版各通过 Shell 命令启动 5 次。
 

@@ -114,6 +114,8 @@ internal class TextFile private constructor(
         }
     }
 
+    fun unchanged() = path?.let { runCatching { it.stamp() == stamp }.getOrDefault(false) } ?: true
+
     private fun verify() = check(path == null || path.stamp() == stamp) { "文件已被其他程序修改，请重新打开" }
 
     // Offsets in the virtual document include the original BOM. Insertion points

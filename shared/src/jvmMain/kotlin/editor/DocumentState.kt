@@ -78,6 +78,9 @@ internal class DocumentState(
     private var cellWidth = 10
     private var geometry by mutableStateOf<LineMetrics?>(null, referentialEqualityPolicy())
     private val metrics get() = checkNotNull(geometry)
+    fun detach(lines: LineMetrics) {
+        if (geometry === lines) geometry = null
+    }
     fun uses(lines: LineMetrics) = geometry === lines
     var writeClipboard: (String) -> Unit = {}
     var readClipboard: () -> String? = { null }
@@ -517,6 +520,7 @@ internal class DocumentState(
     // Serialize input only while a new caret window is being read. Scroll samples
     // can be superseded. Edits, keyboard commands and save must remain ordered.
     private val commands = ArrayDeque<() -> Unit>()
+    val hasPendingCommands get() = commands.isNotEmpty()
     var loadingEdit by mutableStateOf(false)
         private set
     private var editingJob: Job? = null
@@ -541,7 +545,7 @@ internal class DocumentState(
         if (draining || geometry == null) return
         draining = true
         try {
-            while (!loadingEdit && !locked && !stopped && commands.isNotEmpty()) commands.removeFirst()()
+            while (geometry != null && !loadingEdit && !locked && !stopped && commands.isNotEmpty()) commands.removeFirst()()
         } finally { draining = false }
     }
 
@@ -630,6 +634,7 @@ internal class DocumentState(
     }
 
     private fun reveal() {
+        if (geometry == null) { commands.addFirst { reveal() }; return }
         val index = caretIndex
         val rows = max(1.0, height.toDouble() / heightOfRow)
         position = position.coerceIn(index + 1 - rows, index.toDouble())

@@ -105,10 +105,10 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
     val syntax = remember(editor.path, editor.keywords) { Syntax(languageOf(editor.path), editor.keywords) }
     val settings = Appearance.current
     val occurrences = if (doc.featuresReady) rememberOccurrences(doc, editor.code, settings) else null
-    val lines = remember(syntax, size, density, settings) {
+    val lines = remember(doc, syntax, size, density, settings) {
         SkiaLines(size, density.density, syntax, settings.font)
     }
-    DisposableEffect(lines) { onDispose { lines.close() } }
+    DisposableEffect(lines) { onDispose { doc.detach(lines); lines.close() } }
     val focus = remember { FocusRequester() }
     val clipboard = LocalClipboardManager.current
     var active by remember { mutableStateOf(false) }

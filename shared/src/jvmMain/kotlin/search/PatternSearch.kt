@@ -72,10 +72,12 @@ private fun Matcher.expand(template: String, eol: String): String = buildString 
 }
 
 internal suspend fun TextFile.scan(term: String, options: SearchOptions, action: SearchAction,
-                                   current: Span, skipEmpty: Boolean, template: String, eol: String): SearchResult {
+                                   current: Span, skipEmpty: Boolean, template: String, eol: String,
+                                   previewLimit: Int? = null): SearchResult {
     require(size - bom <= 8L * 1024 * 1024) { "此操作限 8 MiB，较大文件可用区分大小写的字面查找" }
     require(term.isNotEmpty()) { "请输入查找内容" }
     val original = selectedText(bom.toLong(), size)
+    if (previewLimit != null) require('\u0000' !in original) { "二进制内容" }
     // A regex \n should match a Windows line break. Keep untouched bytes in
     // the original text, including mixed endings. Explicit \r uses raw mode.
     val normalize = options.regex && "\\r" !in term && '\r' in original
@@ -144,6 +146,7 @@ internal suspend fun TextFile.scan(term: String, options: SearchOptions, action:
                 copied = originalIndex(b)
             }
             SearchAction.SelectAll -> {
+                if (previewLimit != null && count > previewLimit) continue
                 require(count <= CURSOR_LIMIT) { "匹配超过 $CURSOR_LIMIT 处，请缩小匹配范围" }
                 spans.add(span(a, b))
             }

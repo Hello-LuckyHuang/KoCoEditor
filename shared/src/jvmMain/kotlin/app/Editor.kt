@@ -25,6 +25,7 @@ import com.helloluckyhuang.mytextediter.text.TextFile
 import com.helloluckyhuang.mytextediter.text.atColumn
 import com.helloluckyhuang.mytextediter.text.column
 import com.helloluckyhuang.mytextediter.text.editorPage
+import com.helloluckyhuang.mytextediter.workspace.Workspace
 import kotlinx.coroutines.*
 import org.eclipse.lsp4j.Position
 import java.nio.file.Files
@@ -40,13 +41,15 @@ internal sealed interface Prompt {
     data object Settings : Prompt
     data class Message(val text: String) : Prompt
     data class Confirm(val next: () -> Unit) : Prompt
-    data class Choose(val save: Boolean, val accept: (Path) -> Unit) : Prompt
+    data class Choose(val save: Boolean, val folder: Boolean = false, val accept: (Path) -> Unit) : Prompt
     data class Configure(val server: Boolean, val initial: String) : Prompt
 }
 
 internal class Editor(
-    private val scope: CoroutineScope, initial: Loaded, private val newWindow: () -> Unit, private val remove: () -> Unit
+    private val scope: CoroutineScope, initial: Loaded, val workspace: Workspace
 ) {
+    var pinned by mutableStateOf(false)
+    var external by mutableStateOf(false)
     private var temporarySize by mutableStateOf<Int?>(null)
     val zoom get() = temporarySize ?: Appearance.current.size
     fun resetZoom() { temporarySize = null }
@@ -108,9 +111,9 @@ internal class Editor(
         doc.stop()
     }
 
-    fun close() {
-        if (prompt != null) dismiss() else doc.enqueue { guard(remove) }
-    }
+    fun close() = workspace.closeTabs(listOf(this))
+
+    fun confirmClose(done: () -> Unit) = doc.enqueue { guard(done) }
 
     fun dismiss() {
         prompt = null
@@ -121,12 +124,13 @@ internal class Editor(
         if (dirty) prompt = Prompt.Confirm(next) else next()
     }
 
-    private fun install(data: Loaded, saved: Boolean = false) {
+    internal fun install(data: Loaded, saved: Boolean = false) {
         if (!saved || code?.path != data.file.path) stopServer()
         doc.stop()
         doc = create(data)
         if (saved) code?.sync(saved = true)
         help = null
+        external = false
         dirty = false
         if (searchInput.isInitialized()) searchField.edit { replace(0, length, "") }
         previous = ""
@@ -157,17 +161,7 @@ internal class Editor(
         }
     }
 
-    fun open(target: Path, position: Position? = null) = doc.enqueue {
-        guard {
-            work("正在打开…", {
-                val loaded = loadDocument(target)
-                if (position != null && loaded.file.size <= FULL_ANALYSIS_LIMIT) {
-                    val cursor = LanguageSnapshot(loaded.file).byteAt(position)
-                    loaded.copy(page = loaded.file.editorPage(cursor), caret = cursor)
-                } else loaded
-            }) { install(it) }
-        }
-    }
+    fun open(target: Path, position: Position? = null) = workspace.open(target, position)
 
     fun save(choose: Boolean = false, after: (() -> Unit)? = null) = doc.enqueue {
         val file = doc.file
@@ -176,6 +170,10 @@ internal class Editor(
             return@enqueue
         }
         fun write(target: Path) {
+            if (workspace.tabs.any { it !== this && it.path == target }) {
+                prompt = Prompt.Message("该文件已在其他标签中打开")
+                return
+            }
             val cursor = doc.caret
             val at = doc.offset
             work("正在保存…", {
@@ -187,13 +185,13 @@ internal class Editor(
             }
         }
         val dest = file.path
-        if (choose || dest == null) prompt = Prompt.Choose(true, ::write) else write(dest)
+        if (choose || dest == null) prompt = Prompt.Choose(true, accept = ::write) else write(dest)
     }
 
     fun action(action: Action) {
         if (busy) return
         when (action) {
-            Action.New -> newWindow()
+            Action.New -> workspace.newTab()
             Action.Open -> prompt = Prompt.Choose(false) { open(it) }
             Action.Save -> save()
             Action.SaveAs -> save(true)
@@ -458,7 +456,7 @@ internal class Editor(
         if (event.isCtrlPressed && !event.isAltPressed) when (key) {
             Key.G -> searchMode(line = true)
             Key.H -> searchMode(replace = true)
-            Key.N -> newWindow()
+            Key.N -> workspace.newTab()
             Key.O -> action(Action.Open)
             Key.S -> save(shift)
             Key.W -> close()

@@ -7,12 +7,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.*
+import androidx.compose.ui.window.DialogWindow
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.window.rememberDialogState
 import com.helloluckyhuang.mytextediter.app.Action
 import com.helloluckyhuang.mytextediter.app.CodeSupport
 import com.helloluckyhuang.mytextediter.app.Editor
@@ -28,13 +32,15 @@ import com.helloluckyhuang.mytextediter.language.lsp.Feature
 import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.ui.components.Accent
 import com.helloluckyhuang.mytextediter.ui.components.ButtonText
-import com.helloluckyhuang.mytextediter.ui.components.EditorToolbar
 import com.helloluckyhuang.mytextediter.ui.components.Field
 import com.helloluckyhuang.mytextediter.ui.components.InkColor
 import com.helloluckyhuang.mytextediter.ui.components.Label
 import com.helloluckyhuang.mytextediter.ui.components.Line
 import com.helloluckyhuang.mytextediter.ui.components.Paper
 import com.helloluckyhuang.mytextediter.ui.editor.UnifiedTextBox
+import com.helloluckyhuang.mytextediter.ui.explorer.Explorer
+import com.helloluckyhuang.mytextediter.ui.explorer.WorkspacePanel
+import com.helloluckyhuang.mytextediter.workspace.*
 
 internal class Command(val name: String, val key: String = "", val run: () -> Unit)
 internal fun editCommands(e: Editor): List<Command> = listOf(
@@ -62,7 +68,7 @@ internal fun CommandPopup(offset: IntOffset, commands: List<Command>, dismiss: (
                 else -> false
             }
         }) {
-        Column(Modifier.width(238.dp).background(Color.White).border(1.dp, Line).padding(4.dp)) {
+        Column(Modifier.width(248.dp).heightIn(max = 520.dp).background(Color.White).border(1.dp, Line).verticalScroll(rememberScrollState()).padding(4.dp)) {
             commands.forEachIndexed { i, cmd ->
                 val source = remember { MutableInteractionSource() }
                 val hover by source.collectIsHoveredAsState()
@@ -97,8 +103,8 @@ internal fun CompletionPopup(client: CodeSupport, offset: IntOffset) {
 private fun Menus(e: Editor) {
     var open by remember { mutableStateOf("") }
     val offset = with(androidx.compose.ui.platform.LocalDensity.current) { 27.dp.roundToPx() }
-    Row(Modifier.fillMaxWidth().background(Color.White).padding(start = 3.dp)) {
-        for (name in listOf("文件", "编辑", "选择", "行", "转换", "查看", "代码")) Box {
+    Row(Modifier.fillMaxWidth().background(Chrome).padding(start = 3.dp)) {
+        for (name in listOf("文件", "工作区", "编辑", "选择", "行", "转换", "查看", "代码")) Box {
             ButtonText(name, open == name) { if (!e.busy) open = name }
             if (open == name) {
                 val entries = remember(name, e.doc) { menuCommands(e, name) }
@@ -110,11 +116,24 @@ private fun Menus(e: Editor) {
 
 private fun menuCommands(e: Editor, name: String): List<Command> = when (name) {
     "文件" -> listOf(
-        Command("新建窗口", "Ctrl+N") { e.action(Action.New) },
+        Command("新建标签", "Ctrl+N") { e.action(Action.New) },
+        Command("新建窗口", "Ctrl+Shift+N", e.workspace.newWindow),
+        Command("打开文件夹…", "Ctrl+Shift+O", e.workspace::chooseFolder),
         Command("打开…", "Ctrl+O") { e.action(Action.Open) },
         Command("保存", "Ctrl+S") { e.save() },
         Command("另存为…", "Ctrl+Shift+S") { e.save(true) },
-        Command("关闭窗口", "Ctrl+W", e::close)
+        Command("重新打开关闭的标签", "Ctrl+Shift+T", e.workspace::reopen),
+        Command("关闭标签", "Ctrl+W", e::close),
+        Command("关闭窗口", "Ctrl+Shift+W", e.workspace::closeWindow)
+    )
+    "工作区" -> listOf(
+        Command("项目侧栏", "Alt+1") { e.workspace.sidebar = !e.workspace.sidebar },
+        Command("打开文件夹…", "Ctrl+Shift+O", e.workspace::chooseFolder),
+        Command("快速打开文件…", "Ctrl+P") { e.workspace.show(Panel.Quick) },
+        Command("在文件中查找…", "Ctrl+Shift+F") { e.workspace.show(Panel.Search) },
+        Command("在文件中替换…", "Ctrl+Shift+H") { e.workspace.show(Panel.Replace) },
+        Command("恢复上次工作区") { e.workspace.restoreSession() },
+        Command("关闭文件夹") { e.workspace.useFolder(null) }
     )
     "编辑" -> editCommands(e)
     "选择" -> listOf(
@@ -215,7 +234,7 @@ private fun Status(e: Editor) {
             append(" B")
         }
     }
-    Row(Modifier.fillMaxWidth().height(26.dp).background(Color(0xFFEDF3F5)).padding(horizontal = 12.dp),
+    Row(Modifier.fillMaxWidth().height(26.dp).background(Chrome).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         if (e.doc.secondary.isNotEmpty()) Label("${e.doc.secondary.size + 1} 个光标", color = Accent)
         Label(e.status, Modifier.weight(1f))
@@ -230,27 +249,56 @@ private fun Status(e: Editor) {
 }
 
 @Composable
-internal fun EditorWindow(editor: Editor, trace: StartupTrace?) {
-    Column(Modifier.fillMaxSize().background(Color.White).onKeyEvent { editor.key(it, false) }) {
+internal fun EditorWindow(ws: Workspace, trace: StartupTrace?) {
+    val editor = ws.active
+    LaunchedEffect(ws) {
+        withFrameNanos {}
+        withFrameNanos {}
+        ws.monitor()
+    }
+    Column(Modifier.fillMaxSize().background(Chrome).onPreviewKeyEvent(ws::key).onKeyEvent { editor.key(it, false) }) {
         Menus(editor)
-        Box(Modifier.fillMaxWidth().height(39.dp)) {
-            EditorToolbar(editor.busy, trace?.let { clock -> { clock.painted(true) } }, editor::action)
-        }
-        if (editor.search) SearchBar(editor)
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
-        UnifiedTextBox(editor, Modifier.weight(1f).fillMaxWidth(), trace)
-        editor.help?.let { message ->
-            Row(Modifier.fillMaxWidth().background(Paper).padding(start = 12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Label("语言服务", Modifier.weight(1f), Accent, true)
-                ButtonText("关闭  Esc") { editor.help = null; editor.focus++ }
-            }
-            androidx.compose.foundation.text.selection.SelectionContainer {
-                BasicText(message, Modifier.fillMaxWidth().heightIn(max = 128.dp).verticalScroll(rememberScrollState()).padding(12.dp),
-                    style = TextStyle(color = InkColor, fontSize = 14.sp))
+        Row(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp, end = 6.dp)) {
+            FolderRail(ws)
+            if (ws.sidebar) Explorer(ws)
+            Column(Modifier.weight(1f).fillMaxHeight().clip(Island).background(Color.White)) {
+                TabStrip(ws, trace)
+                key(editor) { EditorContent(editor, trace) }
             }
         }
         Status(editor)
     }
+    if (ws.changing && ws.panel == null) {
+        DialogWindow(onCloseRequest = {}, title = "工作区", resizable = false,
+            state = rememberDialogState(width = 320.dp,height = 114.dp)) {
+            Box(Modifier.fillMaxSize().background(Paper), contentAlignment = Alignment.Center) {
+                Label("正在处理文件…")
+            }
+        }
+    }
     editor.prompt?.let { EditorDialog(editor, it) }
+    ws.panel?.let { WorkspacePanel(ws, it) }
+}
+
+@Composable
+private fun ColumnScope.EditorContent(editor: Editor, trace: StartupTrace?) {
+    if (editor.external) Row(Modifier.fillMaxWidth().background(Color(0xFFFFF2D7)), verticalAlignment = Alignment.CenterVertically) {
+        Label("磁盘文件已更改或移除", Modifier.weight(1f).padding(start = 10.dp))
+        ButtonText("重新加载") { editor.workspace.reload(editor) }
+        ButtonText("稍后提醒") { editor.external = false }
+    }
+    if (editor.search) SearchBar(editor)
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+    UnifiedTextBox(editor, Modifier.weight(1f).fillMaxWidth(), trace)
+    editor.help?.let { message ->
+        Row(Modifier.fillMaxWidth().background(Paper).padding(start = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Label("语言服务", Modifier.weight(1f), Accent, true)
+            ButtonText("关闭  Esc") { editor.help = null; editor.focus++ }
+        }
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            BasicText(message, Modifier.fillMaxWidth().heightIn(max = 128.dp).verticalScroll(rememberScrollState()).padding(12.dp),
+                style = TextStyle(color = InkColor, fontSize = 14.sp))
+        }
+    }
 }

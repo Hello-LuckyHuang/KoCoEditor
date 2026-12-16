@@ -3,12 +3,12 @@ package com.helloluckyhuang.mytextediter.ui
 import androidx.compose.runtime.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.*
-import com.helloluckyhuang.mytextediter.app.Editor
 import com.helloluckyhuang.mytextediter.app.Loaded
 import com.helloluckyhuang.mytextediter.app.StartupTrace
 import com.helloluckyhuang.mytextediter.app.loadDocument
 import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.ui.components.AppIcon
+import com.helloluckyhuang.mytextediter.workspace.Workspace
 import org.jetbrains.skia.impl.Library
 import java.nio.file.Path
 
@@ -28,19 +28,19 @@ fun launchEditor(args: Array<String>) {
         if (windows.isEmpty()) exitApplication()
         for (tab in windows) key(tab) {
             val scope = rememberCoroutineScope()
-            val editor = remember {
-                Editor(scope, tab.initial, { windows.add(EditorWindowState(loadDocument(null))) }, { windows.remove(tab) })
+            val workspace = remember {
+                Workspace(scope, tab.initial, { windows.add(EditorWindowState(loadDocument(null))) }, { windows.remove(tab) })
             }
-            DisposableEffect(editor) { onDispose { editor.dispose() } }
+            DisposableEffect(workspace) { onDispose { workspace.dispose() } }
             Window(
-                onCloseRequest = editor::close,
+                onCloseRequest = workspace::closeWindow,
                 state = rememberWindowState(width = 1060.dp, height = 720.dp, position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center)),
-                title = editor.title, icon = AppIcon
+                title = workspace.active.title, icon = AppIcon
             ) {
-                EditorWindow(editor, tab.trace)
+                EditorWindow(workspace, tab.trace)
                 if (tab.trace != null) LaunchedEffect(tab.trace) {
                     tab.trace.finish()
-                    if (System.getenv("MTE_BENCH_EXIT") == "1" && !editor.dirty) windows.remove(tab)
+                    if (System.getenv("MTE_BENCH_EXIT") == "1" && !workspace.active.dirty) windows.remove(tab)
                 }
             }
         }
