@@ -189,12 +189,15 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                                     if (e.buttons.isSecondaryPressed) {
                                         menu = IntOffset(pos.x.roundToInt(), pos.y.roundToInt())
                                     } else if (e.buttons.isPrimaryPressed) {
-                                        val header = lines.foldAt(pos)?.header
-                                        if (header != null) {
+                                        val slot = lines.stickyIndex(pos)
+                                        val sticky = lines.stickyPath(slot)
+                                        val fold = lines.foldAt(pos)?.header
+                                        if (sticky != null || fold != null) {
                                             down = false
                                             auto = 0
                                             clicks = 0
-                                            doc.toggleFold(header)
+                                            if (sticky != null) doc.jumpSticky(sticky)
+                                            else if (fold != null) doc.toggleFold(fold)
                                             c.consume()
                                             continue
                                         }

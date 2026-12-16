@@ -189,8 +189,54 @@ internal class DocumentState(
 
     class StickyRow(val header: Long, val title: String, val number: Long?, val visibleHeight: Int)
 
+    private class StickyJump(val path: List<StickyRow>) {
+        val header = path.last().header
+        val parents = path.lastIndex
+        var destination = 0.0
+    }
+    private var jump: StickyJump? = null
+    private var pinnedPath by mutableStateOf<List<StickyRow>?>(null)
+
+    fun jumpSticky(path: List<StickyRow>) {
+        if (locked || stopped || loadingEdit) return
+        halt()
+        val target = StickyJump(path)
+        jump = target
+        if (loaded(target.header) && page.index(target.header) >= target.parents) {
+            animateJump(target)
+        } else {
+            // Fetch only the target window. A new gesture invalidates this read.
+            request(Request(target.header, Kind.STICKY, generation))
+        }
+    }
+
+    private fun animateJump(target: StickyJump) {
+        val index = page.index(target.header)
+        if (page.rows[index].offset != target.header) {
+            halt()
+            return
+        }
+        // Reserve the actual ancestor slots, including adjacent headers.
+        // Keep the clicked title pinned until its source row reaches that slot.
+        pinnedPath = target.path
+        target.destination = (index - target.parents).toDouble().coerceIn(0.0, maxPosition)
+        caret = target.header
+        mark = caret
+        upstream = false
+        desiredX = null
+        horizontal = 0
+        // Bound long jumps to the final part of the scroll, even across pages.
+        val travel = min(12.0, visibleRows / 2.0)
+        position = position.coerceIn(target.destination, min(maxPosition, target.destination + travel))
+        animate(135.0 + 7.0 * (position - target.destination))
+        lastReported = -1
+        refresh()
+        resetBlink()
+    }
+
     fun sticky(): List<StickyRow> {
         if (!Appearance.current.sticky || visibleRows < 4) return emptyList()
+        pinnedPath?.let { return it }
         val tree = structure ?: return emptyList()
         val limit = minOf(3, visibleRows / 4)
         val available = if (loaded(caret) && caretIndex >= top) minOf(limit, caretIndex - top) else limit
@@ -274,6 +320,8 @@ internal class DocumentState(
 
     fun resize(w: Int, h: Int, left: Int, lineHeight: Int, cell: Int, geometry: LineMetrics, layout: WrapLayout? = null) {
         finishFold()
+        if (jump != null) halt()
+        pinnedPath = null
         width = w
         height = h
         gutter = left
@@ -287,6 +335,7 @@ internal class DocumentState(
     }
 
     fun scrollX(to: Int) {
+        if (jump != null) halt()
         finishFold()
         horizontal = to.coerceIn(0, maxHorizontal)
     }
@@ -298,14 +347,6 @@ internal class DocumentState(
     fun place(x: Int, y: Int, extend: Boolean, clicks: Int) {
         if (locked || stopped || loadingEdit) return
         halt()
-        if (!extend && y >= 0) {
-            sticky().getOrNull(y / heightOfRow)?.let {
-                if (y % heightOfRow < it.visibleHeight) {
-                    select(it.header, it.header)
-                    return
-                }
-            }
-        }
         val row = page.rows[(top + (y.coerceIn(0, max(0, height - 1)) + pixelOffset) / heightOfRow)
             .coerceIn(page.rows.indices)]
         if (!row.editable) return invalidRow()
@@ -685,6 +726,8 @@ internal class DocumentState(
     }
 
     private fun halt() {
+        jump = null
+        pinnedPath = null
         finishFold()
         adjusting = false
         animating = false
@@ -698,6 +741,8 @@ internal class DocumentState(
     fun scroll(lines: Double) {
         finishFold()
         if (lines == 0.0 || stopped) return
+        if (jump != null) halt()
+        pinnedPath = null
         if (dragging) {
             val destination = dragTarget
             halt()
@@ -736,6 +781,18 @@ internal class DocumentState(
         val t = if (timeLeft > 0) remaining / timeLeft else 0.0
         val step = 1.0 - t * t
         timeLeft = remaining
+        jump?.let { target ->
+            if (t == 0.0) {
+                position = target.destination
+                pinnedPath = target.path.take(min(target.parents, caretIndex - top))
+                jump = null
+                animating = false
+            } else {
+                position += (target.destination - position) * step
+            }
+            refresh()
+            return
+        }
         if (dragging) {
             dragPosition += (dragTarget - dragPosition) * step
             val sample = if (t == 0.0) dragTarget else dragPosition.roundToLong()
@@ -779,7 +836,7 @@ internal class DocumentState(
         goTo(pos, Kind.SEEK)
     }
 
-    private enum class Kind { PREFETCH, DRAG, SEEK }
+    private enum class Kind { PREFETCH, DRAG, SEEK, STICKY }
     private data class Request(val offset: Long, val kind: Kind, val generation: Long)
 
     private fun goTo(pos: Long, kind: Kind) {
@@ -835,7 +892,15 @@ internal class DocumentState(
                 if (read.generation != generation || stopped) continue
                 val result = project(source, snapshot)
                 if (read.generation != generation || stopped) continue
-                if (read.kind == Kind.PREFETCH) {
+                if (read.kind == Kind.STICKY) {
+                    val target = jump ?: continue
+                    val previous = offset
+                    val fraction = position - top
+                    showPage(source, result)
+                    val anchor = result.index(previous)
+                    position = if (result.rows[anchor].offset == previous) anchor + fraction else maxPosition
+                    animateJump(target)
+                } else if (read.kind == Kind.PREFETCH) {
                     val old = offset
                     val i = result.index(old)
                     if (result.rows[i].offset == old &&

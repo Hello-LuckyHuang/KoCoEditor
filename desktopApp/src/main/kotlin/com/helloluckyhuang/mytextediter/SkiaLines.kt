@@ -198,6 +198,9 @@ internal class SkiaLines(
 
     data class FoldHit(val header: Long, val placeholder: Boolean)
     private data class Target(val hit: FoldHit, val left: Float, val right: Float, val top: Float, val bottom: Float)
+    private var stickyRows = emptyList<DocumentState.StickyRow>()
+    fun stickyPath(slot: Int) = if (slot in stickyRows.indices) stickyRows.take(slot + 1) else null
+
     private var stickyHeight by mutableIntStateOf(0)
     fun stickyIndex(point: Offset): Int =
         if (point.y >= 0 && point.y < stickyHeight) point.y.toInt() / lineHeight else -1
@@ -270,6 +273,7 @@ internal class SkiaLines(
         val activePair = brackets?.enclosing(match?.first ?: doc.caret)
         val pinned = if (ready) doc.sticky() else emptyList()
         val pinnedBottom = pinned.lastOrNull()?.let { (pinned.size - 1) * lineHeight + it.visibleHeight } ?: 0
+        stickyRows = pinned
         stickyHeight = pinnedBottom
         fun drawNumber(label: String, y: Float) {
             val tag = layout(label, label = true)
