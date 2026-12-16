@@ -140,7 +140,12 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
         }
     }
     var pointer by remember(lines) { mutableStateOf(Offset.Unspecified) }
-    val overFold by remember(lines) { derivedStateOf { pointer.isSpecified && lines.foldAt(pointer) != null } }
+    val hoveredSticky by remember(lines) {
+        derivedStateOf { if (pointer.isSpecified) lines.stickyIndex(pointer) else -1 }
+    }
+    val overAction by remember(lines) {
+        derivedStateOf { hoveredSticky >= 0 || (pointer.isSpecified && lines.foldAt(pointer) != null) }
+    }
     LaunchedEffect(doc, doc.animating) {
         var last = 0L
         while (doc.animating) withFrameNanos { now ->
@@ -155,14 +160,16 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                 .onPreviewKeyEvent { editor.key(it, active) }) {
                 Canvas(Modifier.fillMaxSize()) {
                     if (doc.uses(lines)) {
-                        drawIntoCanvas { lines.draw(it.skiaCanvas, doc, active && visible, editor.code?.problems.orEmpty()) }
+                        drawIntoCanvas {
+                            lines.draw(it.skiaCanvas, doc, active && visible, editor.code?.problems.orEmpty(), hoveredSticky)
+                        }
                         trace?.painted(false)
                         if (!firstPaint.isCompleted) firstPaint.complete(Unit)
                     }
                 }
                 InputSession(doc, lines, focus) { active = it }
                 // The editor owns selection and scrolling across page boundaries.
-                Box(Modifier.fillMaxSize().pointerHoverIcon(if (overFold) PointerIcon.Hand else PointerIcon.Text).pointerInput(doc, lines) {
+                Box(Modifier.fillMaxSize().pointerHoverIcon(if (overAction) PointerIcon.Hand else PointerIcon.Text).pointerInput(doc, lines) {
                     var down = false
                     var lastClick = 0L
                     var lastPoint = Offset.Zero

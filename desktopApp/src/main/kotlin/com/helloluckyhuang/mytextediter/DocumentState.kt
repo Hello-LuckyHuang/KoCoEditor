@@ -164,11 +164,29 @@ internal class DocumentState(
         }
     }
 
-    fun sticky(): List<Block> {
+    class StickyRow(val header: Long, val title: String, val number: Long?, val visibleHeight: Int)
+
+    fun sticky(): List<StickyRow> {
         if (!Appearance.current.sticky || visibleRows < 4) return emptyList()
-        val rows = structure?.enclosing(offset, minOf(3, visibleRows / 4)) ?: return emptyList()
-        val available = if (loaded(caret) && caretIndex >= top) caretIndex - top else rows.size
-        return rows.filterNot { it in folds }.take(available)
+        val tree = structure ?: return emptyList()
+        val limit = minOf(3, visibleRows / 4)
+        val available = if (loaded(caret) && caretIndex >= top) minOf(limit, caretIndex - top) else limit
+        val result = ArrayList<StickyRow>(available)
+        var parent: CodeStructure.Scope? = null
+        for (slot in 0 until available) {
+            val index = top + slot
+            val row = page.rows.getOrNull(index) ?: break
+            val scope = tree.stickyAt(row.offset, pixelOffset > 0, parent) ?: break
+            val block = scope.block
+            if (folds.any { it.header == block.header }) break
+            // The first row outside the scope pushes this title out of its slot.
+            val next = page.rows.getOrNull(index + 1)
+            val push = if (next != null && next.offset >= scope.end) pixelOffset else 0
+            result.add(StickyRow(block.header, block.title, tree.lineNumber(scope, firstLine), heightOfRow - push))
+            if (push > 0) break
+            parent = scope
+        }
+        return result
     }
 
     private var numbering: Job? = null
@@ -258,7 +276,12 @@ internal class DocumentState(
         if (locked || stopped || loadingEdit) return
         halt()
         if (!extend && y >= 0) {
-            sticky().getOrNull(y / heightOfRow)?.let { select(it.header, it.header); return }
+            sticky().getOrNull(y / heightOfRow)?.let {
+                if (y % heightOfRow < it.visibleHeight) {
+                    select(it.header, it.header)
+                    return
+                }
+            }
         }
         val row = page.rows[(top + (y.coerceIn(0, max(0, height - 1)) + pixelOffset) / heightOfRow)
             .coerceIn(page.rows.indices)]

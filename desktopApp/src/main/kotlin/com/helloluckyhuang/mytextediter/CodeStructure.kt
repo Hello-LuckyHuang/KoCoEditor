@@ -8,16 +8,35 @@ internal data class Block(
     val header: Long, val body: Long, val end: Long, val hidden: Int, val title: String
 )
 
-internal class CodeStructure {
+internal class CodeStructure(private val entire: Boolean) {
     val pairs = HashMap<Long, Long>()
     val blocks = java.util.TreeMap<Long, Block>()
-    private val parent = HashMap<Long, Block>()
+    class Scope(val block: Block, val line: Int, val end: Long) {
+        var parent: Scope? = null
+    }
+    private val scopes = HashMap<Long, Scope>()
+    private fun record(block: Block, line: Int, stickyEnd: Long = block.end) {
+        blocks[block.header] = block
+        scopes[block.header] = Scope(block, line, stickyEnd)
+    }
+
+    fun lineNumber(scope: Scope, firstLine: Long?): Long? =
+        (if (entire) 1L else firstLine)?.plus(scope.line)
+
+    // A slot can only pin the direct child of the title above it.
+    fun stickyAt(at: Long, partial: Boolean, parent: Scope?): Scope? {
+        val entry = if (partial) blocks.floorEntry(at) else blocks.lowerEntry(at)
+        var scope = scopes[entry?.key ?: return null]
+        while (scope != null && scope.parent !== parent) scope = scope.parent
+        return scope?.takeIf { at < it.end }
+    }
     private fun linkScopes() {
-        val path = ArrayDeque<Block>()
+        val path = ArrayDeque<Scope>()
         for (block in blocks.values) {
-            while (path.isNotEmpty() && path.last().end <= block.header) path.removeLast()
-            path.lastOrNull()?.let { parent[block.header] = it }
-            path.addLast(block)
+            while (path.isNotEmpty() && path.last().block.end <= block.header) path.removeLast()
+            val scope = scopes.getValue(block.header)
+            scope.parent = path.lastOrNull()
+            path.addLast(scope)
         }
     }
 
@@ -28,14 +47,14 @@ internal class CodeStructure {
         var block = blocks.lowerEntry(at)?.value
         while (block != null && found.size < count) {
             if (at < block.end) found.add(block)
-            block = parent[block.header]
+            block = scopes[block.header]?.parent?.block
         }
         return found.asReversed()
     }
 
     companion object {
         fun scan(file: TextFile, source: Page, entire: Boolean, folds: List<Block>, check: () -> Unit): CodeStructure {
-            val result = CodeStructure()
+            val result = CodeStructure(entire)
             val lang = languageOf(file.path)
             val syntax = Syntax(if (lang == "plaintext") "kotlin" else lang)
             val stack = ArrayDeque<Token>()
@@ -44,11 +63,14 @@ internal class CodeStructure {
             var line = 0
             var limit = 120_000
             val indented = ArrayDeque<Pair<Int, Token>>()
+            var lastContentEnd = 0L
             fun finishIndent(level: Int, end: Long) {
                 while (indented.isNotEmpty() && indented.last().first >= level) {
                     val open = indented.removeLast().second
-                    if (line > open.line + 1) result.blocks[open.row] =
-                        Block(open.row, open.body, end, line - open.line - 1, open.title)
+                    if (line > open.line + 1) result.record(
+                        Block(open.row, open.body, end, line - open.line - 1, open.title),
+                        open.line, lastContentEnd
+                    )
                 }
             }
             var previousTitle = ""
@@ -66,6 +88,7 @@ internal class CodeStructure {
                         indented.addLast(level to Token(':', offset, offset, end, line, title))
                     }
                 }
+                if (lang == "python" && text.isNotBlank()) lastContentEnd = end
                 var span = 0
                 var from = 0
                 var pos = offset
@@ -86,7 +109,7 @@ internal class CodeStructure {
                         result.pairs[open.pos] = pos
                         result.pairs[pos] = open.pos
                         if (c == '}' && line > open.line + 1) {
-                            result.blocks[open.row] = Block(open.row, open.body, offset, line - open.line - 1, open.title)
+                            result.record(Block(open.row, open.body, offset, line - open.line - 1, open.title), open.line)
                         }
                     }
                 }

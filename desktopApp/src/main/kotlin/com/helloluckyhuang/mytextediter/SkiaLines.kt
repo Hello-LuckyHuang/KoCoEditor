@@ -148,6 +148,10 @@ internal class SkiaLines(
     }
 
     private data class Target(val header: Long, val left: Float, val right: Float, val top: Float, val bottom: Float)
+    private var stickyHeight by mutableIntStateOf(0)
+    fun stickyIndex(point: Offset): Int =
+        if (point.y >= 0 && point.y < stickyHeight) point.y.toInt() / lineHeight else -1
+
     private var targets by mutableStateOf(emptyList<Target>())
     fun foldAt(point: Offset) = targets.firstOrNull {
         point.x >= it.left && point.x < it.right && point.y >= it.top && point.y < it.bottom
@@ -165,7 +169,7 @@ internal class SkiaLines(
         canvas.restore()
     }
 
-    fun draw(canvas: Canvas, doc: DocumentState, blink: Boolean, problems: List<Mark>) {
+    fun draw(canvas: Canvas, doc: DocumentState, blink: Boolean, problems: List<Mark>, hoveredSticky: Int = -1) {
         val motion = doc.foldMotion
         if (motion == null) bodyStates = null
         else if (bodyStates == null) bodyStates = Continuations()
@@ -192,7 +196,12 @@ internal class SkiaLines(
         val spaceWidth = if (guides) layout(" ").maxIntrinsicWidth else 0f
         val match = if (ready) doc.match() else null
         val pinned = if (ready) doc.sticky() else emptyList()
-        val pinnedBottom = pinned.size * h
+        val pinnedBottom = pinned.lastOrNull()?.let { (pinned.size - 1) * lineHeight + it.visibleHeight } ?: 0
+        stickyHeight = pinnedBottom
+        fun drawNumber(label: String, y: Float) {
+            val tag = layout(label, label = true)
+            tag.paint(canvas, left - 3 * pad - tag.maxIntrinsicWidth, y + (h - tag.height) / 2)
+        }
         val cursorIndex = if (!doc.loaded(doc.caret)) -1 else closed?.page?.index(doc.caret) ?: doc.caretIndex
         val collapsed = closed?.folds ?: doc.folds
         val folds = if (collapsed.isEmpty()) emptyMap() else collapsed.associateBy { it.body }
@@ -210,10 +219,7 @@ internal class SkiaLines(
                 number != null -> number.toString()
                 else -> null
             }
-            if (label != null) {
-                val tag = layout(label, label = true)
-                tag.paint(canvas, left - 3 * pad - tag.maxIntrinsicWidth, y + (h - tag.height) / 2)
-            }
+            if (label != null) drawNumber(label, y)
             val block = when {
                 !ready -> null
                 row.offset == motion?.block?.header -> motion.block
@@ -227,7 +233,7 @@ internal class SkiaLines(
                 }
                 arrow(canvas, left - 2 * pad, y + h / 2, open)
                 if (!body && (motion == null || block === motion.block)) {
-                    hits.add(Target(block.header, left - 3 * pad, left - pad, max(pinnedBottom, y), y + h))
+                    hits.add(Target(block.header, left - 3 * pad, left - pad, max(pinnedBottom.toFloat(), y), y + h))
                 }
             }
             canvas.save()
@@ -275,7 +281,7 @@ internal class SkiaLines(
                 val x = origin + paragraph.maxIntrinsicWidth + 4 * density
                 fill(x, y + density, w, h - 2 * density, 0xFFE2EDF5.toInt())
                 note.paint(canvas, x + 2 * density, y + (h - note.height) / 2)
-                if (motion == null) hits.add(Target(folded.header, max(left - pad, x), x + w, max(pinnedBottom, y), y + h))
+                if (motion == null) hits.add(Target(folded.header, max(left - pad, x), x + w, max(pinnedBottom.toFloat(), y), y + h))
             }
             for (mark in problems) if (mark.start < row.end && mark.end > row.offset) {
                 val a = x(mark.start)
@@ -346,14 +352,21 @@ internal class SkiaLines(
         }
         targets = hits
         pinned.forEachIndexed { i, scope ->
-            val y = i * h
-            fill(0f, y, doc.width.toFloat(), h, 0xFFF0F6F7.toInt())
-            val title = layout(scope.title.expand())
-            title.paint(canvas, left, y + (h - title.height) / 2)
+            val topY = i * h
+            val y = topY + scope.visibleHeight - h
+            val background = if (i == hoveredSticky) 0xFFDCEBF3.toInt() else 0xFFF0F6F7.toInt()
+            canvas.save()
+            canvas.clipRect(Rect.makeXYWH(0f, topY, doc.width.toFloat(), scope.visibleHeight.toFloat()))
+            fill(0f, topY, doc.width.toFloat(), h, background)
+            scope.number?.let { drawNumber(it.toString(), y) }
             val pin = layout("↑", label = true)
             pin.paint(canvas, left - 2.45f * pad, y + (h - pin.height) / 2)
+            canvas.clipRect(Rect.makeXYWH(left - pad, topY, doc.width.toFloat(), h))
+            val title = layout(scope.title.expand())
+            title.paint(canvas, origin, y + (h - title.height) / 2)
+            canvas.restore()
         }
-        if (pinned.isNotEmpty()) fill(0f, h * pinned.size, doc.width.toFloat(), density, 0xFFB7CBCF.toInt())
+        if (pinnedBottom > 0) fill(0f, pinnedBottom.toFloat(), doc.width.toFloat(), density, 0xFFB7CBCF.toInt())
     }
 
     override fun close() {
