@@ -5,9 +5,11 @@ import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.*
@@ -23,24 +25,41 @@ import com.helloluckyhuang.mytextediter.workspace.ProjectHistory
 import com.helloluckyhuang.mytextediter.workspace.Workspace
 import kotlinx.coroutines.*
 import java.nio.file.Path
+import kotlin.random.Random
 
 internal val LocalProjectWindows = staticCompositionLocalOf<Map<Workspace, () -> Unit>> { emptyMap() }
 
-private val colors = listOf(0xFF648439, 0xFF3978AC, 0xFF8470B5, 0xFFB06141, 0xFF27857D, 0xFF986589)
 private val Path.projectName get() = fileName?.toString() ?: toString()
+
+private fun projectInitials(name: String): String {
+    val first = name.codePoints().filter { Character.isLetterOrDigit(it) }.findFirst().orElse(name.codePointAt(0))
+    if (Character.UnicodeScript.of(first) == Character.UnicodeScript.HAN) return Character.toString(first)
+
+    val latin = name.filter { it in 'A'..'Z' || it in 'a'..'z' || it.isDigit() }
+    val capitals = latin.filter { it.isUpperCase() || it.isDigit() }
+    return (if (capitals.length >= 2) capitals else latin).take(2).uppercase()
+        .ifEmpty { Character.toString(first) }
+}
+
+private fun projectGradient(path: Path): Brush {
+    // Seed by project so both badge sizes keep the same colors across launches.
+    val random = Random(path.hashCode())
+    val hue = random.nextFloat() * 360f
+    val nearby = (hue + random.nextInt(10, 25)) % 360f
+    return Brush.linearGradient(listOf(Color.hsv(hue, 0.64f, 0.61f), Color.hsv(nearby, 0.78f, 0.46f)))
+}
 
 @Composable
 private fun Badge(path: Path, compact: Boolean) {
-    val letters = remember(path) {
-        val name = path.projectName
-        val capitals = name.filter { it.isUpperCase() || it.isDigit() }
-        (if (capitals.length > 1) capitals else name).take(2).uppercase()
-    }
-    val tint = Color(colors[path.hashCode().mod(colors.size)])
-    Box(Modifier.size(if (compact) 19.dp else 26.dp).background(tint, if (compact) CompactShape else ControlShape),
-        contentAlignment = Alignment.Center) {
-        BasicText(letters, style = TextStyle(color = Color.White, fontSize = if (compact) 10.sp else 12.sp,
-            fontWeight = FontWeight.Medium), maxLines = 1)
+    val letters = remember(path) { projectInitials(path.projectName) }
+    val gradient = remember(path) { projectGradient(path) }
+    val single = letters.codePointCount(0, letters.length) == 1
+    val maxSize = if (compact) { if (single) 12.sp else 10.sp } else { if (single) 16.sp else 13.sp }
+    Box(Modifier.size(if (compact) 19.dp else 26.dp).background(gradient, if (compact) CompactShape else ControlShape)
+        .padding(horizontal = 1.dp), contentAlignment = Alignment.Center) {
+        BasicText(letters, style = TextStyle(color = Color.White, fontWeight = FontWeight.Medium),
+            autoSize = TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = maxSize, stepSize = 0.5.sp),
+            softWrap = false, maxLines = 1)
     }
 }
 
