@@ -48,6 +48,22 @@ internal class Editor(
     private var searchJob: Job? = null
     private var next = 0L
     private var previous = ""
+    var regex by mutableStateOf(false)
+    var matchCase by mutableStateOf(true)
+    var wholeWord by mutableStateOf(false)
+    private val options get() = SearchOptions(regex, matchCase, wholeWord)
+    private var previousOptions: SearchOptions? = null
+
+    fun toggleSearchOption(key: Key) {
+        searchJob?.cancel()
+        when (key) {
+            Key.R -> regex = !regex
+            Key.C -> matchCase = !matchCase
+            Key.W -> wholeWord = !wholeWord
+        }
+        previous = ""
+        result = ""
+    }
     var keywords by mutableStateOf(emptyList<String>())
     var doc by mutableStateOf(create(initial))
         private set
@@ -173,7 +189,7 @@ internal class Editor(
             if (row.editable && doc.end <= row.atColumn(row.text.length, doc.file.charset)) {
                 val selected = row.text.substring(row.column(doc.start, doc.file.charset), row.column(doc.end, doc.file.charset))
                 searchField.edit {
-                    replace(0, length, selected)
+                    replace(0, length, if (regex) Regex.escape(selected) else selected)
                     selection = androidx.compose.ui.text.TextRange(0, length)
                 }
             }
@@ -205,48 +221,85 @@ internal class Editor(
     }
 
     fun replaceMatch(all: Boolean) {
+        if (query.isEmpty()) return
+        if (all) return scanMatches(SearchAction.ReplaceAll)
+        if (previous != query || previousOptions != options || doc.start != found || doc.end != next) return find()
+        if (!options.plain) return scanMatches(SearchAction.Replace)
+        replaceOne(Span(found, next), replacement.text.toString())
+    }
+
+    private fun replaceOne(hit: Span, value: String) {
+        val term = query
+        val config = options
+        val before = doc.file
+        doc.enqueue {
+            if (before !== doc.file || term != query || config != options || doc.start != hit.start || doc.end != hit.end)
+                return@enqueue
+            doc.replace(hit.start, hit.end, value)
+            doc.enqueue {
+                if (query == term && config == options && search && (doc.file !== before || hit.start == hit.end)) {
+                    if (hit.start == hit.end) {
+                        previous = term
+                        previousOptions = config
+                        found = doc.caret
+                        next = found
+                    }
+                    find()
+                }
+            }
+        }
+    }
+
+    fun selectMatches() = scanMatches(SearchAction.SelectAll)
+
+    private fun scanMatches(action: SearchAction) {
         val term = query
         if (term.isEmpty()) return
-        val value = replacement.text.toString()
+        val config = options
         val file = doc.file
-        if (!all) {
-            if (previous != term || doc.start != found || doc.end != next) { find(); return }
-            val from = found
-            doc.replaceRange(from, next, value)
-            doc.enqueue {
-                next = doc.caret
-                previous = term
-                found = -1L
-                find()
-            }
-            return
-        }
-        if (file.size > 8L * 1024 * 1024) { result = "超过 8 MiB，请逐个替换"; return }
+        val current = Span(doc.start, doc.end)
+        val skip = previous == term && previousOptions == config && found == next && found == current.start &&
+            current.start == current.end
+        val replacingText = action == SearchAction.Replace || action == SearchAction.ReplaceAll
+        val template = if (replacingText) replacement.text.toString() else ""
+        val delimiter = doc.eol
         searchJob?.cancel()
-        result = "正在替换…"
+        result = "匹配中…"
         searchJob = scope.launch {
             try {
-                val (text, count) = withContext(Dispatchers.Default) {
-                    val raw = file.selectedText(file.bom.toLong(), file.size)
-                    var total = 0
-                    var index = 0
-                    while (true) {
-                        val hit = raw.indexOf(term, index)
-                        if (hit < 0) break
-                        index = hit + term.length
-                        total++
-                    }
-                    require(raw.length + total.toLong() * (value.length - term.length) <= 16L * 1024 * 1024) { "替换结果过大" }
-                    raw.replace(term, value) to total
+                val match = withContext(Dispatchers.Default) {
+                    file.scan(term, config, action, current, skip, template, delimiter)
                 }
-                if (file !== doc.file || term != query || value != replacement.text.toString()) return@launch
-                doc.enqueue {
-                    if (file !== doc.file) return@enqueue
-                    if (count > 0 && value != term) doc.replace(file.bom.toLong(), file.size, text, file.bom.toLong())
-                    doc.enqueue { result = "匹配 $count 处" }
+                if (file !== doc.file || query != term || options != config ||
+                    replacingText && replacement.text.toString() != template) return@launch
+                val hit = match.spans.firstOrNull()
+                when {
+                    match.count == 0 -> result = "未找到匹配项"
+                    action == SearchAction.ReplaceAll -> doc.enqueue {
+                        if (file !== doc.file || query != term || options != config ||
+                            replacement.text.toString() != template) return@enqueue
+                        doc.replace(file.bom.toLong(), file.size, checkNotNull(match.replacement), file.bom.toLong())
+                        doc.enqueue { result = "匹配 ${match.count} 处" }
+                    }
+                    hit == null -> result = "没有其他匹配项"
+                    action == SearchAction.Replace -> replaceOne(hit, checkNotNull(match.replacement))
+                    action == SearchAction.SelectAll -> {
+                        doc.enqueue { if (doc.file === file) doc.setCursors(match.spans) }
+                        hideSearch()
+                    }
+                    else -> {
+                        previousOptions = config
+                        previous = term
+                        found = hit.start
+                        next = hit.end
+                        doc.enqueue { if (doc.file === file) doc.select(hit.start, hit.end) }
+                        result = "共 ${match.count} 处"
+                    }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { result = e.message ?: "替换失败" }
+            catch (_: StackOverflowError) { result = "表达式嵌套过深" }
+            catch (e: java.util.regex.PatternSyntaxException) { result = "正则错误 ${e.description} (${e.index})" }
+            catch (e: Exception) { result = e.message ?: "匹配失败" }
         }
     }
 
@@ -263,6 +316,7 @@ internal class Editor(
     fun find(backwards: Boolean) {
         if (jumping && search) return jump()
         if (!search || query.isEmpty()) return action(Action.Find)
+        if (!options.plain) return scanMatches(if (backwards) SearchAction.Previous else SearchAction.Next)
         searchJob?.cancel()
         val term = query
         val file = doc.file
@@ -277,6 +331,7 @@ internal class Editor(
                         ?: if (from > file.bom && isActive) file.find(term, file.bom.toLong()) { !isActive } else null
                 }
                 if (file !== doc.file || term != query) return@launch
+                previousOptions = options
                 previous = term
                 if (pos == null) {
                     result = "未找到匹配项"
@@ -351,6 +406,24 @@ internal class Editor(
             }
             return true
         }
+        if (search && !jumping && event.isAltPressed && !event.isCtrlPressed && !shift &&
+            (key == Key.R || key == Key.C || key == Key.W)) {
+            toggleSearchOption(key)
+            return true
+        }
+        if (search && !jumping && event.isAltPressed && key == Key.Enter) {
+            selectMatches()
+            return true
+        }
+        if (editing && event.isCtrlPressed && event.isAltPressed) {
+            when (key) {
+                Key.DirectionUp -> doc.addVertical(-1)
+                Key.DirectionDown -> doc.addVertical(1)
+                Key.D -> doc.selectOccurrences(false)
+                else -> return false
+            }
+            return true
+        }
         if (editing && event.isAltPressed && !event.isCtrlPressed) {
             when (key) {
                 Key.DirectionUp -> doc.lines(if (shift) LineAction.CopyUp else LineAction.Up)
@@ -376,6 +449,7 @@ internal class Editor(
             Key.Zero -> resetZoom()
             Key.Comma -> action(Action.Settings)
             else -> if (!editing) return false else when (key) {
+                Key.F2 -> doc.selectOccurrences(true)
                 Key.Slash -> doc.lines(LineAction.Comment)
                 Key.D -> doc.lines(LineAction.Duplicate)
                 Key.L -> if (shift) doc.lines(LineAction.Delete) else doc.selectCurrentLine()

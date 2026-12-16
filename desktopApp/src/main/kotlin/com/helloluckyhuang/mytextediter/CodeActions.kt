@@ -14,6 +14,7 @@ internal fun String.escapedAt(column: Int): Boolean {
 }
 
 internal fun DocumentState.typeText(value: String) = enqueue {
+    if (secondary.isNotEmpty()) return@enqueue editMany(value, typing = true)
     val c = value.singleOrNull()
     if (!Appearance.current.pairs || c == null) return@enqueue insertNow(value)
     val quote = c.quoteEnd()
@@ -39,6 +40,7 @@ internal fun DocumentState.typeText(value: String) = enqueue {
 }
 
 internal fun DocumentState.newLine() = enqueue {
+    if (secondary.isNotEmpty()) return@enqueue editMany(eol, newline = true)
     if (!loaded(start)) return@enqueue insertNow(eol)
     val row = sourcePage.rows[sourcePage.index(start)]
     val prefix = row.text.take(row.column(start, file.charset))
@@ -54,6 +56,10 @@ internal fun DocumentState.newLine() = enqueue {
 internal enum class LineAction { Indent, Outdent, Comment, CopyUp, Duplicate, Delete, Up, Down }
 
 internal fun DocumentState.lines(action: LineAction, tab: Boolean = false) = enqueue {
+    if (secondary.isNotEmpty()) {
+        if (tab && action == LineAction.Indent) return@enqueue editMany("\t")
+        return@enqueue report("请按 Esc 退出多光标后执行行操作")
+    }
     if (tab && action == LineAction.Indent && start == end) return@enqueue insertNow("\t")
     if (!loaded(start) || !loaded(end)) return@enqueue report("所选行超出当前读取范围")
     val rows = sourcePage.rows
@@ -122,6 +128,7 @@ internal fun DocumentState.lines(action: LineAction, tab: Boolean = false) = enq
 }
 
 internal fun DocumentState.insertLine(above: Boolean) = enqueue {
+    if (secondary.isNotEmpty()) return@enqueue report("多光标换行请使用 Enter")
     atCaret { _, _ ->
         val row = sourcePage.rows[sourcePage.index(caret)]
         if (row.continued || row.delimiter.isEmpty() && row.end != file.size)

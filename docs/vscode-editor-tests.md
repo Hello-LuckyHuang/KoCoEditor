@@ -17,6 +17,19 @@
 | [blockCommentCommand](https://github.com/microsoft/vscode/blob/8791bb7b117c5cb6c4c7a55e51668ed14a0f6dc0/src/vs/editor/contrib/comment/test/browser/blockCommentCommand.test.ts) | 包裹和解除块注释时保留内部选区 | blockAndIdentifierSelection |
 | [textModelSearch](https://github.com/microsoft/vscode/blob/8791bb7b117c5cb6c4c7a55e51668ed14a0f6dc0/src/vs/editor/test/common/model/textModelSearch.test.ts) | 反向字面匹配和跨块 UTF-8 字符 | previousMatchCrossesReadBlock |
 
-[查找控制器](https://github.com/microsoft/vscode/blob/8791bb7b117c5cb6c4c7a55e51668ed14a0f6dc0/src/vs/editor/contrib/find/test/browser/findController.test.ts) 还用于参考查找框的选区行为。本地用例只覆盖搜索模型。双击仍按本项目约定选中整行，Ctrl+D 仍向下复制行。单光标编辑、字面查找和按页加载的限制仍然适用。
+[查找控制器](https://github.com/microsoft/vscode/blob/8791bb7b117c5cb6c4c7a55e51668ed14a0f6dc0/src/vs/editor/contrib/find/test/browser/findController.test.ts) 还用于参考查找框的选区行为。本地用例只覆盖搜索模型。双击仍按本项目约定选中整行，Ctrl+D 仍向下复制行。
+
+## 多光标与查找替换的行为参考
+
+本轮按上游场景实现功能。以下条目记录设计依据，未在本地执行测试。
+
+| 上游文件 | 本地实现 |
+| --- | --- |
+| [multicursor](https://github.com/microsoft/vscode/blob/8791bb7b117c5cb6c4c7a55e51668ed14a0f6dc0/src/vs/editor/contrib/multicursor/test/browser/multicursor.test.ts) | 保留主光标、合并重叠区间、保留相邻选区、按文档顺序粘贴、从正则匹配创建选区 |
+| [columnSelectionPaste](https://github.com/microsoft/vscode/blob/8791bb7b117c5cb6c4c7a55e51668ed14a0f6dc0/src/vs/editor/test/browser/controller/columnSelectionPaste.test.ts) | 按可见行矩形拖选，从单个插入点或单行选区起点逐行粘贴 |
+| [replacePattern](https://github.com/microsoft/vscode/blob/8791bb7b117c5cb6c4c7a55e51668ed14a0f6dc0/src/vs/editor/contrib/find/test/browser/replacePattern.test.ts) | 编号分组、未匹配的分组按空串处理、美元符号转义、大小写修饰 |
+| [findModel](https://github.com/microsoft/vscode/blob/8791bb7b117c5cb6c4c7a55e51668ed14a0f6dc0/src/vs/editor/contrib/find/test/browser/findModel.test.ts) | 匹配计数、双向跳转、替换及全部选中 |
+
+本项目使用 JVM 正则引擎。多光标和矩形选区通过已有的文档版本、字节位置及 Skia 绘制处理。具体限制见 [操作说明](../README.md)。
 
 仅编译用例可使用 `.\gradlew.bat :desktopApp:compileTestKotlin`。执行上表用例可使用 `.\gradlew.bat :desktopApp:test --tests "*ReferenceEditorTest"`。

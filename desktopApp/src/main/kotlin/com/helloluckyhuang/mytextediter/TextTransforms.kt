@@ -99,6 +99,7 @@ private fun Transform.rewrite(value: String): String {
 private data class Replacement(val from: Long, val to: Long, val text: String, val left: Long, val right: Long)
 
 internal fun DocumentState.transform(action: Transform) = enqueue {
+    if (secondary.isNotEmpty()) return@enqueue report("请按 Esc 退出多光标后执行转换")
     val a = start
     val b = end
     val selected = a != b

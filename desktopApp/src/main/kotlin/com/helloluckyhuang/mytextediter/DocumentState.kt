@@ -48,6 +48,11 @@ internal class DocumentState(
     private var mark by mutableLongStateOf(caret)
     val start get() = min(caret, mark)
     val end get() = max(caret, mark)
+    internal var columnMode = false
+    internal var columnClipboard: String? = null
+    var secondary by mutableStateOf<List<Span>>(emptyList())
+        private set
+    val selections get() = listOf(Span(mark, caret)) + secondary
     private var desiredX: Int? = null
     var width by mutableIntStateOf(1)
         private set
@@ -210,6 +215,7 @@ internal class DocumentState(
         // Gutter and placeholder clicks should not steal an unrelated selection.
         val keepViewport = clickedHeader != null
         if (!keepViewport || (!expanding && (caret in block.body until block.end || mark in block.body until block.end))) {
+            secondary = emptyList()
             caret = block.header
             mark = caret
             upstream = false
@@ -257,6 +263,7 @@ internal class DocumentState(
         // Keep the clicked title pinned until its source row reaches that slot.
         pinnedPath = target.path
         target.destination = (index - target.parents).toDouble().coerceIn(0.0, maxPosition)
+        secondary = emptyList()
         caret = target.header
         mark = caret
         upstream = false
@@ -404,9 +411,65 @@ internal class DocumentState(
         atCaret { _, _ -> selectLine(sourcePage.rows[sourcePage.index(caret)]) }
     }
 
-    fun clearSelection() = enqueue { if (start != end) move(caret, false) }
+    fun clearSelection() = enqueue {
+        if (secondary.isNotEmpty()) { secondary = emptyList(); columnMode = false } else if (start != end) move(caret, false)
+    }
+
+    internal fun setCursors(values: List<Span>, show: Boolean = true) {
+        if (values.isEmpty()) return
+        val merged = mergeSpans(values)
+        if (merged.size > CURSOR_LIMIT) return report("最多支持 $CURSOR_LIMIT 个光标")
+        val primary = merged.first()
+        mark = primary.anchor
+        desiredX = null
+        move(primary.head, true, show)
+        secondary = merged.drop(1)
+        columnMode = false
+    }
+
+    private fun rowAt(y: Int) = (top + (y.coerceIn(0, max(0, height - 1)) + pixelOffset) / heightOfRow)
+        .coerceIn(page.rows.indices)
+
+    fun columnDrag(x: Int, y: Int, toX: Int, toY: Int) {
+        if (locked || stopped || loadingEdit) return
+        val first = rowAt(y)
+        val last = rowAt(toY)
+        val values = (if (last >= first) first..last else first downTo last).map { i ->
+            val row = page.rows[i]
+            if (!row.editable) return invalidRow()
+            fun at(px: Int) = row.atColumn(metrics.columnAt(row, px - gutter + horizontal), file.charset)
+            Span(at(x), at(toX))
+        }
+        setCursors(values, false)
+        columnMode = secondary.isNotEmpty()
+    }
+
+    fun toggleCursor(x: Int, y: Int) {
+        if (locked || stopped || loadingEdit) return
+        val row = page.rows[rowAt(y)]
+        if (!row.editable) return invalidRow()
+        val at = row.atColumn(metrics.columnAt(row, x - gutter + horizontal), file.charset)
+        val old = selections
+        val keep = old.filterNot { at in it.start..it.end }
+        setCursors(if (old.size == keep.size) old + Span(at, at) else keep, false)
+    }
+
+    fun addVertical(direction: Int) = enqueue {
+        val old = selections
+        val edge = if (direction > 0) old.maxBy { it.head } else old.minBy { it.head }
+        if (!loaded(edge.head)) return@enqueue
+        val i = page.index(edge.head)
+        val row = page.rows[i]
+        val target = page.rows.getOrNull(i + direction) ?: return@enqueue
+        if (!target.editable) return@enqueue invalidRow()
+        val x = metrics.xAt(row, row.column(edge.head, file.charset))
+        val at = target.atColumn(metrics.columnAt(target, x), file.charset)
+        setCursors(old + Span(at, at), false)
+        if (i + direction !in top until top + visibleRows - 1) scroll(direction.toDouble())
+    }
 
     private fun selectLine(row: Row) {
+        secondary = emptyList()
         fun selectBounds(from: Long, to: Long) {
             // Keep the active end on the selected row, even at a fold boundary.
             mark = to
@@ -524,6 +587,8 @@ internal class DocumentState(
                     upstream = false
                     caret = revision.caret
                     mark = revision.mark
+                    secondary = revision.others
+                    columnMode = revision.column
                     desiredX = null
                     pendingPaint = paint
                     editingHeaders = paint?.headers.orEmpty()
@@ -571,6 +636,8 @@ internal class DocumentState(
 
     internal fun move(to: Long, extend: Boolean, show: Boolean = true, atEnd: Boolean = false) {
         halt()
+        columnMode = false
+        secondary = emptyList()
         upstream = atEnd
         caret = to
         if (!extend) mark = to
@@ -621,6 +688,8 @@ internal class DocumentState(
     }
 
     internal fun navigate(key: Key, extend: Boolean, ctrl: Boolean, steps: Int = 1) = enqueue {
+        if (secondary.isNotEmpty() && !(ctrl && (key == Key.MoveHome || key == Key.MoveEnd)))
+            return@enqueue navigateMany(key, extend, ctrl, metrics, page, visibleRows)
         if (ctrl && (key == Key.MoveHome || key == Key.MoveEnd)) {
             desiredX = null
             move(if (key == Key.MoveHome) file.bom.toLong() else file.size, extend)
@@ -662,8 +731,8 @@ internal class DocumentState(
         }
     }
 
-    private data class Revision(val file: TextFile, val caret: Long, val mark: Long, val collapsed: FoldState)
-    private fun state() = Revision(file, caret, mark, foldState)
+    private data class Revision(val file: TextFile, val caret: Long, val mark: Long, val collapsed: FoldState, val others: List<Span>, val column: Boolean)
+    private fun state() = Revision(file, caret, mark, foldState, secondary, columnMode)
     private class History(val revision: Revision, val edit: TextEdit)
     private val undoStack = ArrayDeque<History>()
     private val redoStack = ArrayDeque<History>()
@@ -702,7 +771,7 @@ internal class DocumentState(
         commit(updated, caret + shift, mark + shift, start, end)
     }
 
-    private fun commit(updated: TextFile, cursor: Long, anchor: Long, from: Long, to: Long) {
+    internal fun commit(updated: TextFile, cursor: Long, anchor: Long, from: Long, to: Long, others: List<Span> = emptyList()) {
         val delta = updated.size - file.size
         val keep = foldState.all.mapNotNull {
             when {
@@ -711,7 +780,7 @@ internal class DocumentState(
                 else -> null
             }
         }
-        val revision = Revision(updated, cursor, anchor, FoldState(keep))
+        val revision = Revision(updated, cursor, anchor, FoldState(keep), others, columnMode && others.isNotEmpty())
         val edit = TextEdit(from, to, delta)
         readCaret(cursor, revision.collapsed, revision = revision, edit = edit, onCommit = {
             if (undoStack.size >= 1000) undoStack.removeFirst()
@@ -725,11 +794,13 @@ internal class DocumentState(
     internal fun insertNow(value: String) {
         val normalized = if ('\n' in value || '\r' in value)
             value.replace("\r\n", "\n").replace('\r', '\n').replace("\n", eol) else value
+        if (secondary.isNotEmpty()) return editMany(normalized)
         if (start < end) replace(start, end, normalized)
         else atCaret { _, _ -> replace(caret, caret, normalized) }
     }
 
     fun erase(backwards: Boolean, word: Boolean = false) = enqueue {
+        if (secondary.isNotEmpty()) return@enqueue editMany("", backwards = backwards, word = word)
         if (start < end) replace(start, end, "")
         else atCaret { row, i ->
             val col = row.column(caret, file.charset)
@@ -781,6 +852,11 @@ internal class DocumentState(
     private var copiedLine: String? = null
 
     private fun clipboard(cut: Boolean) = enqueue {
+        if (secondary.isNotEmpty()) {
+            columnClipboard = null
+            copiedLine = null
+            return@enqueue copyMany(cut)
+        }
         val whole = start == end
         val a = start
         val b = end
@@ -793,6 +869,7 @@ internal class DocumentState(
             Triple(left, to, if (final) value + eol else value)
         }) { (from, to, value) ->
             writeClipboard(value)
+            columnClipboard = null
             copiedLine = if (whole) value else null
             if (cut) replace(from, to, "")
         }
@@ -801,6 +878,9 @@ internal class DocumentState(
     fun paste() = enqueue {
         try {
             val value = readClipboard() ?: return@enqueue
+            if (secondary.isNotEmpty()) return@enqueue editMany(value, paste = true)
+            if (columnClipboard == value && loaded(start) && loaded(end) && sourcePage.index(start) == sourcePage.index(end))
+                return@enqueue pasteColumn(value, metrics)
             if (start == end && copiedLine == value) {
                 val at = caret
                 readForEdit({ it.boundsAt(at).first }) { from ->

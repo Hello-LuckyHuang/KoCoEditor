@@ -390,6 +390,13 @@ internal class SkiaLines(
                     }
                 }
             }
+            for (range in doc.secondary) {
+                if (range.start >= row.end) break
+                if (range.start == range.end || range.end <= row.offset) continue
+                val from = x(range.start)
+                val to = x(range.end) + if (range.end >= row.end && row.delimiter.isNotEmpty()) cell else 0
+                fill(from, y, max(1f, to - from), h, 0xFFBADDF8.toInt())
+            }
             if (doc.start < doc.end && row.offset < doc.end && row.end > doc.start) {
                 val from = x(doc.start)
                 val to = x(doc.end) + if (doc.end >= row.end && row.delimiter.isNotEmpty()) cell else 0
@@ -456,6 +463,11 @@ internal class SkiaLines(
                     canvas.drawLine(px + 2*density, bottom - 2*density, px + 4*density, bottom, paint)
                     px += 4*density
                 }
+            }
+            if (blink && !doc.locked) for (range in doc.secondary) {
+                if (range.start > row.end) break
+                if (range.head in row.offset..row.end && page.index(range.head) == i)
+                    fill(x(range.head), y + 2*density, max(1f, 1.5f*density), h - 4*density, 0xFF07384B.toInt())
             }
             if (blink && cursor && !doc.locked) {
                 fill(x(doc.caret), y + 2*density, max(1f, 1.5f*density), h - 4*density, 0xFF07384B.toInt())

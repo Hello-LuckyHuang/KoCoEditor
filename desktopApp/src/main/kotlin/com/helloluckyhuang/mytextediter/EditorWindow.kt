@@ -127,7 +127,7 @@ private fun Menus(e: Editor) {
     var open by remember { mutableStateOf("") }
     val offset = with(androidx.compose.ui.platform.LocalDensity.current) { 27.dp.roundToPx() }
     Row(Modifier.fillMaxWidth().background(Color.White).padding(start = 3.dp)) {
-        for (name in listOf("文件", "编辑", "行", "转换", "查看", "代码")) Box {
+        for (name in listOf("文件", "编辑", "选择", "行", "转换", "查看", "代码")) Box {
             ButtonText(name, open == name) { if (!e.busy) open = name }
             if (open == name) {
                 val entries = remember(name, e.doc) { menuCommands(e, name) }
@@ -146,6 +146,13 @@ private fun menuCommands(e: Editor, name: String): List<Command> = when (name) {
         Command("关闭窗口", "Ctrl+W", e::close)
     )
     "编辑" -> editCommands(e)
+    "选择" -> listOf(
+        Command("向上添加光标", "Ctrl+Alt+↑") { e.doc.addVertical(-1) },
+        Command("向下添加光标", "Ctrl+Alt+↓") { e.doc.addVertical(1) },
+        Command("添加下一处匹配", "Ctrl+Alt+D") { e.doc.selectOccurrences(false) },
+        Command("选择全部匹配", "Ctrl+F2") { e.doc.selectOccurrences(true) },
+        Command("移除其他光标", "Esc") { e.doc.clearSelection() }
+    )
     "行" -> listOf(
         Command("选择整行", "Ctrl+L") { e.doc.selectCurrentLine() },
         Command("在上方插入行", "Ctrl+Shift+Enter") { e.doc.insertLine(true) },
@@ -189,21 +196,36 @@ private fun menuCommands(e: Editor, name: String): List<Command> = when (name) {
 private fun SearchBar(e: Editor) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(e.focus) { focus.requestFocus() }
-    Row(Modifier.fillMaxWidth().background(Paper).padding(10.dp, 4.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Label(if (e.jumping) "行号" else "查找")
-        val input = if (e.jumping) e.lineNumber else e.searchField
-        LaunchedEffect(input.text, e.replacement.text) { e.result = "" }
-        Field(input, Modifier.width(if (e.replacing) 180.dp else 230.dp).focusRequester(focus), submit = e::find)
-        ButtonText(if (e.jumping) "转到" else "下一处  F3", onClick = e::find)
-        if (e.replacing) {
-            Label("替换为")
-            Field(e.replacement, Modifier.width(160.dp), submit = { e.replaceMatch(false) })
+    val input = if (e.jumping) e.lineNumber else e.searchField
+    LaunchedEffect(input.text, e.replacement.text) { e.result = "" }
+    Column(Modifier.fillMaxWidth().background(Paper).padding(8.dp, 3.dp).onPreviewKeyEvent {
+        if (it.type != KeyEventType.KeyDown || e.jumping || input.composition != null) false
+        else if (it.isAltPressed) e.key(it, false)
+        else if (it.key == Key.Enter && it.isShiftPressed) { e.find(true); true } else false
+    }) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Label(if (e.jumping) "行号" else "查找")
+            Field(input, Modifier.width(218.dp).focusRequester(focus), submit = e::find)
+            if (!e.jumping) {
+                ButtonText("Aa", e.matchCase) { e.toggleSearchOption(Key.C) }
+                ButtonText("全词", e.wholeWord) { e.toggleSearchOption(Key.W) }
+                ButtonText(".*", e.regex) { e.toggleSearchOption(Key.R) }
+                ButtonText("上一处") { e.find(true) }
+            }
+            ButtonText(if (e.jumping) "转到" else "下一处", onClick = e::find)
+            if (!e.jumping) ButtonText("全选") { e.selectMatches() }
+            ButtonText("关闭  Esc", onClick = e::hideSearch)
+        }
+        if (e.replacing && !e.jumping) Row(Modifier.horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Label("替换")
+            Field(e.replacement, Modifier.width(218.dp), submit = { e.replaceMatch(false) })
             ButtonText("替换") { e.replaceMatch(false) }
             ButtonText("全部替换") { e.replaceMatch(true) }
+            if (e.regex) Label("分组 $1、$2    换行 \\n    制表 \\t", color = Accent)
         }
-        ButtonText("关闭  Esc", onClick = e::hideSearch)
-        Label(e.result, Modifier.weight(1f), Accent)
+        if (e.result.isNotEmpty()) Label(e.result, Modifier.fillMaxWidth(), Accent)
     }
 }
 
@@ -224,6 +246,7 @@ private fun Status(e: Editor) {
     }
     Row(Modifier.fillMaxWidth().height(26.dp).background(Color(0xFFEDF3F5)).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        if (e.doc.secondary.isNotEmpty()) Label("${e.doc.secondary.size + 1} 个光标", color = Accent)
         Label(e.status, Modifier.weight(1f))
         e.code?.let { Label(it.badge, color = Accent) }
         Label(if (language == "plaintext") "纯文本" else language)

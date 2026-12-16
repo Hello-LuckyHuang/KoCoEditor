@@ -177,6 +177,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                 // The editor owns selection and scrolling across page boundaries.
                 Box(Modifier.fillMaxSize().pointerHoverIcon(if (overAction) PointerIcon.Hand else PointerIcon.Text).pointerInput(doc, lines) {
                     var down = false
+                    var rectangle = false
                     var lastClick = 0L
                     var lastPoint = Offset.Zero
                     var clicks = 0
@@ -205,6 +206,17 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                                             c.consume()
                                             continue
                                         }
+                                        rectangle = e.keyboardModifiers.isAltPressed && e.keyboardModifiers.isShiftPressed
+                                        if (e.keyboardModifiers.isAltPressed) {
+                                            down = rectangle
+                                            clicks = 0
+                                            lastPoint = pos
+                                            val x = pos.x.roundToInt()
+                                            val y = pos.y.roundToInt()
+                                            if (rectangle) doc.columnDrag(x, y, x, y) else doc.toggleCursor(x, y)
+                                            c.consume()
+                                            continue
+                                        }
                                         clicks = if (c.uptimeMillis - lastClick < 450 && (pos - lastPoint).getDistance() < 5*density.density)
                                             clicks % 3 + 1 else 1
                                         down = clicks == 1
@@ -216,6 +228,11 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                                 }
                                 PointerEventType.Move -> if (down && e.buttons.isPrimaryPressed) {
                                     val y = pos.y.toInt()
+                                    if (rectangle) {
+                                        doc.columnDrag(lastPoint.x.roundToInt(), lastPoint.y.roundToInt(), pos.x.roundToInt(), y)
+                                        c.consume()
+                                        continue
+                                    }
                                     auto = when {
                                         y < 0 -> max(-8, y / lines.lineHeight - 1)
                                         y >= doc.height -> min(8, (y - doc.height) / lines.lineHeight + 1)
