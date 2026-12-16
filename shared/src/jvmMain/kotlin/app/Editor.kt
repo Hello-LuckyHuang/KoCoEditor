@@ -57,7 +57,6 @@ internal class Editor(
     private val scope: CoroutineScope, initial: Loaded, val workspace: Workspace
 ) {
     var request: Job? = null
-    var responseEditor by mutableStateOf<Editor?>(null)
     var virtualName: String? = null
     var preview by mutableStateOf(false)
     var lastUsed = System.nanoTime()
@@ -132,20 +131,12 @@ internal class Editor(
 
     fun dispose() {
         request?.cancel()
-        responseEditor?.dispose()
         searchJob?.cancel()
         code?.close()
         doc.stop()
     }
 
-    fun close() {
-        val owner = workspace.active
-        if (owner != null && owner.responseEditor === this) {
-            owner.responseEditor = null
-            dispose()
-            owner.focus++
-        } else workspace.closeTabs(listOf(this))
-    }
+    fun close() = workspace.closeTabs(listOf(this))
 
     fun confirmClose(done: () -> Unit) = doc.enqueue { guard(done) }
 

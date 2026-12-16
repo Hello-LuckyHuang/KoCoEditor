@@ -6,7 +6,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
@@ -100,7 +99,7 @@ internal fun CompletionPopup(client: CodeSupport, offset: IntOffset) {
 }
 
 @Composable
-private fun FrameWindowScope.Menus(ws: Workspace, trace: StartupTrace?) {
+private fun Menus(ws: Workspace, trace: StartupTrace?) {
     val e = ws.active
     var open by remember { mutableStateOf("") }
     val offset = with(androidx.compose.ui.platform.LocalDensity.current) { 27.dp.roundToPx() }
@@ -123,20 +122,6 @@ private fun FrameWindowScope.Menus(ws: Workspace, trace: StartupTrace?) {
                     }) { open = ""; ws.refocus() }
                 }
             }
-        }
-        if (window.isUndecorated) {
-            fun maximize() {
-                window.extendedState = if (window.extendedState == java.awt.Frame.MAXIMIZED_BOTH)
-                    java.awt.Frame.NORMAL else java.awt.Frame.MAXIMIZED_BOTH
-            }
-            WindowDraggableArea(Modifier.weight(0.42f).height(29.dp)) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Label(e?.path?.fileName?.toString() ?: com.helloluckyhuang.mytextediter.app.NAME, color = Muted)
-                }
-            }
-            ButtonText("—") { window.extendedState = java.awt.Frame.ICONIFIED }
-            ButtonText("□", onClick = ::maximize)
-            IconButton("x", "关闭窗口", onClick = ws::closeWindow)
         }
     }
 }
@@ -240,19 +225,7 @@ private fun ColumnScope.EditorContent(editor: Editor, trace: StartupTrace?) {
     if (editor.search) SearchBar(editor)
     Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
     val prefs = Appearance.current
-    val response = editor.responseEditor
-    if (response != null) {
-        Row(Modifier.weight(1f).fillMaxWidth()) {
-            UnifiedTextBox(editor, Modifier.weight(1f).fillMaxHeight(), trace)
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                Row(Modifier.fillMaxWidth().background(Paper), verticalAlignment = Alignment.CenterVertically) {
-                    Label("HTTP 响应", Modifier.weight(1f).padding(6.dp))
-                    IconButton("x", "关闭响应") { response.dispose(); editor.responseEditor = null; editor.focus++ }
-                }
-                UnifiedTextBox(response, Modifier.weight(1f).fillMaxWidth(), null)
-            }
-        }
-    } else if (prefs.outline && prefs.outlinePlace == "编辑区右侧") {
+    if (prefs.outline && prefs.outlinePlace == "编辑区右侧") {
         Row(Modifier.weight(1f).fillMaxWidth()) {
             UnifiedTextBox(editor, Modifier.weight(1f).fillMaxHeight(), trace)
             Outline(editor, Modifier.width(235.dp).fillMaxHeight())

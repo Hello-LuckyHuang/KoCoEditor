@@ -1,6 +1,5 @@
 package com.helloluckyhuang.mytextediter.workspace
 
-import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.text.atomicWrite
 import java.net.URI
 import java.nio.ByteBuffer
@@ -69,7 +68,6 @@ internal suspend fun createProject(parent: String, name: String, repository: Str
         val builder = ProcessBuilder(git.toString(), "clone", "--", repository, target.toString())
             .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
         builder.environment()["GIT_TERMINAL_PROMPT"] = "0"
-        if (Appearance.current.proxy == "直连") builder.command().addAll(1, listOf("-c", "http.proxy="))
         val process = builder.start()
         try {
             process.outputStream.close()

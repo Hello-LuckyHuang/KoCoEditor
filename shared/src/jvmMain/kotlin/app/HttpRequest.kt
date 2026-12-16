@@ -1,9 +1,7 @@
 package com.helloluckyhuang.mytextediter.app
 
-import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.text.*
 import java.net.HttpURLConnection
-import java.net.Proxy
 import java.net.URI
 import kotlinx.coroutines.*
 
@@ -27,8 +25,7 @@ internal fun Editor.sendRequest() {
                 val uri = URI(parts[1])
                 require(uri.scheme in listOf("https", "http") && uri.host != null) { "仅支持 HTTP 和 HTTPS" }
                 val url = uri.toURL()
-                val connection = (if (Appearance.current.proxy == "直连") url.openConnection(Proxy.NO_PROXY)
-                    else url.openConnection()) as HttpURLConnection
+                val connection = url.openConnection() as HttpURLConnection
                 val response = try {
                     connection.instanceFollowRedirects = false
                     connection.connectTimeout = 10000
@@ -63,10 +60,8 @@ internal fun Editor.sendRequest() {
             val tab = Editor(workspace.scope, loaded, workspace)
             tab.doc.readOnly = true
             tab.virtualName = "HTTP 响应"
-            responseEditor?.dispose()
-            responseEditor = null
-            if (Appearance.current.httpSide) responseEditor = tab
-            else { workspace.tabs.add(tab); workspace.activate(tab) }
+            workspace.tabs.add(tab)
+            workspace.activate(tab)
             status = "已收到 HTTP 响应"
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { status = "请求失败：" + e.message.orEmpty() }

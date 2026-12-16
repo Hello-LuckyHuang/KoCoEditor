@@ -997,7 +997,7 @@ internal class DocumentState(
         else (file.size - file.bom).toDouble()
 
     private fun animate(duration: Double) {
-        timeLeft = if (Appearance.current.smooth) duration else 0.0
+        timeLeft = duration
         animating = true
     }
 

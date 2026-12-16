@@ -3,7 +3,6 @@ package com.helloluckyhuang.mytextediter.ui
 import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -52,11 +51,6 @@ fun launchEditor(args: Array<String>) {
             (values ?: themeDefaults(dark)).map { 0xFF000000.toInt() or it.drop(1).toInt(16) }
         }
         SideEffect { Palette.dark = dark; Palette.editor = colors }
-        val icon = remember(prefs.icon) { AppIcon(when (prefs.icon) {
-            "松绿" -> Color(0xFF006955)
-            "紫罗兰" -> Color(0xFF69499B)
-            else -> Color(0xFF3F6093)
-        }) }
         val projects = remember { mutableStateMapOf<Workspace, () -> Unit>() }
         val windows = remember { mutableStateListOf(EditorWindowState(read.join(), trace, startup = true)) }
         if (windows.isEmpty()) exitApplication()
@@ -83,13 +77,11 @@ fun launchEditor(args: Array<String>) {
             }
             val bindings = remember(workspace) { ShortcutBindings() }
             val shift = remember(workspace) { DoubleShift() }
-            val customTitle = remember { !prefs.systemTitle }
             Window(
-                undecorated = customTitle,
                 onCloseRequest = workspace::closeWindow,
                 onPreviewKeyEvent = { bindings.handle(it, workspace) || shift.handle(it, workspace) },
                 state = windowState,
-                title = workspace.active?.title ?: NAME, icon = icon
+                title = workspace.active?.title ?: NAME, icon = AppIcon
             ) {
                 DisposableEffect(workspace, window) {
                     val previousDrop = window.dropTarget

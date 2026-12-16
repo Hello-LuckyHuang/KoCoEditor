@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal object Appearance {
+    private val retiredOptions = setOf("proxy", "icon", "systemTitle", "smooth", "httpSide")
     private val path = Path.of(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), NAME, "settings.properties")
     var current by mutableStateOf(load())
         private set
@@ -58,7 +59,8 @@ internal object Appearance {
             p.getProperty("selection", "true").toBoolean(),
             p.getProperty("rainbow", "true").toBoolean(),
             p.getProperty("showWhitespace", "false").toBoolean(),
-            p.stringPropertyNames().filter { it.startsWith("option.") }.associate { it.removePrefix("option.") to p.getProperty(it) }
+            p.stringPropertyNames().filter { it.startsWith("option.") }
+                .associate { it.removePrefix("option.") to p.getProperty(it) } - retiredOptions
         )
     }
 

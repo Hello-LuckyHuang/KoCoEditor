@@ -94,8 +94,6 @@ private val choices = listOf(
         "图片与窗口比例不同时的铺放方式", listOf("填充", "适应", "拉伸", "居中"), EditorSettings::fit),
     Choice(SettingsPage.Appearance, "背景", "图片", "picture",
         "本机图片路径，留空关闭", listOf(), EditorSettings::picture),
-    Choice(SettingsPage.Appearance, "应用图标", "应用图标", "icon",
-        "", listOf("GraphiteBlue", "松绿", "紫罗兰"), EditorSettings::icon),
     Choice(SettingsPage.Appearance, "深色主题", "深色主题", "dark",
         "", listOf("经典暗色"), EditorSettings::dark),
     Choice(SettingsPage.Appearance, "浅色主题", "浅色主题", "light",
@@ -112,8 +110,6 @@ private val choices = listOf(
         listOf("开始页", "新建文件"), EditorSettings::startPage),
     Choice(SettingsPage.General, "保存", "自动保存", "autoSave", "",
         listOf("关闭", "切换焦点", "停止输入后"), EditorSettings::autoSave),
-    Choice(SettingsPage.General, "网络", "代理", "proxy", "",
-        listOf("系统", "直连"), EditorSettings::proxy),
     Choice(SettingsPage.Appearance, "字体", "字体", "uiFont", "",
         listOf("系统字体", "Microsoft YaHei UI", "Segoe UI", "SimSun"), EditorSettings::uiFont),
     Choice(SettingsPage.Appearance, "字体", "字号", "uiSize", "",
@@ -163,10 +159,6 @@ private val choices = listOf(
 )
 
 private val options = listOf(
-    Option(SettingsPage.Appearance, "界面", "系统标题栏",
-        "新窗口使用 Windows 标题栏", "systemTitle", EditorSettings::systemTitle) { change("systemTitle", it.toString()) },
-    Option(SettingsPage.Files, "标签页", "HTTP 响应并排显示",
-        "发送 .http 请求后，响应显示在请求文件旁的窗格，而不是新标签", "httpSide", EditorSettings::httpSide) { change("httpSide", it.toString()) },
     Option(SettingsPage.Format, "保存时", "修复问题",
         "格式化前运行修复工具。只在可信项目中启用。", "fixSave", EditorSettings::fixSave) { change("fixSave", it.toString()) },
     Option(SettingsPage.Format, "保存时", "格式化",
@@ -189,8 +181,6 @@ private val options = listOf(
         "把只含一个子目录的目录合并为一行", "compact", EditorSettings::compact) { change("compact", it.toString()) },
     Option(SettingsPage.Files, "文件树", "粘滞目录",
         "滚动时将上级目录固定在文件树顶部", "stickyTree", EditorSettings::stickyTree) { change("stickyTree", it.toString()) },
-    Option(SettingsPage.Appearance, "界面", "平滑滚动",
-        "滚轮和滚动条平滑滚动", "smooth", EditorSettings::smooth) { change("smooth", it.toString()) },
     Option(SettingsPage.General, "启动", "恢复上次的会话",
         "启动时重新打开上次的目录或文件及其标签页", "restore", EditorSettings::restore) { change("restore", it.toString()) },
     Option(SettingsPage.General, "窗口", "记住窗口位置",
