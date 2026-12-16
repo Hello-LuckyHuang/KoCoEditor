@@ -20,8 +20,9 @@ import com.helloluckyhuang.mytextediter.ui.components.InkColor
 import com.helloluckyhuang.mytextediter.ui.components.Label
 import com.helloluckyhuang.mytextediter.ui.components.Paper
 import com.helloluckyhuang.mytextediter.ui.settings.SettingsWindow
-import kotlinx.coroutines.*
-import com.helloluckyhuang.mytextediter.platform.pickWindowsPath
+import com.helloluckyhuang.mytextediter.platform.pickSwingPath
+import kotlinx.coroutines.CancellationException
+import java.awt.Window
 import java.nio.file.Path
 
 @Composable
@@ -43,7 +44,7 @@ internal fun FrameWindowScope.EditorDialog(ws: Workspace, prompt: Prompt) {
         is Prompt.Choose -> {
             val start = editor?.path?.parent ?: ws.root
             val name = if (prompt.save) editor?.path?.fileName?.toString() ?: "未命名.txt" else null
-            NativePicker(window.windowHandle, start, prompt.folder, name, ws::dismiss, ws::message, prompt.accept)
+            SwingPicker(window, start, prompt.folder, name, ws::dismiss, ws::message, prompt.accept)
             return
         }
         is Prompt.Configure -> if (prompt.server) "语言服务器配置" else "关键词高亮"
@@ -101,23 +102,22 @@ private fun Actions(content: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.End), content = content)
 }
 
-
 @Composable
-internal fun NativePicker(
-    owner: Long, start: Path?, folder: Boolean, saveName: String?,
+internal fun SwingPicker(
+    owner: Window, start: Path?, folder: Boolean, saveName: String?,
     dismiss: () -> Unit, failed: (String) -> Unit, accept: (Path) -> Unit
 ) {
     LaunchedEffect(Unit) {
         val result = try {
-            pickWindowsPath(owner, start, folder, saveName)
+            pickSwingPath(owner, start, folder, saveName)
         } catch (e: CancellationException) { throw e }
         catch (e: LinkageError) {
             dismiss()
-            failed("无法加载 Windows 文件选择组件：${e.message.orEmpty()}")
+            failed("无法加载 FlatLaf 文件选择器：${e.message.orEmpty()}")
             return@LaunchedEffect
         } catch (e: Exception) {
             dismiss()
-            failed(e.message ?: "无法打开 Windows 文件对话框")
+            failed(e.message ?: "无法打开文件选择器")
             return@LaunchedEffect
         }
         dismiss()

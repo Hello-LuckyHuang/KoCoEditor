@@ -83,7 +83,7 @@ internal fun ProjectDialog(ws: Workspace, clone: Boolean) {
         }
         if (browsing) {
             val start = runCatching { Path.of(parent.text.toString()).takeIf { it.isAbsolute } }.getOrNull() ?: home
-            NativePicker(window.windowHandle, start, folder = true, saveName = null,
+            SwingPicker(window, start, folder = true, saveName = null,
                 dismiss = { browsing = false }, failed = { error = it }) {
                 parent.setTextAndPlaceCursorAtEnd(it.toString())
             }

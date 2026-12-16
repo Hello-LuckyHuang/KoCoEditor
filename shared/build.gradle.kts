@@ -16,9 +16,7 @@ kotlin {
             implementation(libs.kotlin.test)
         }
         jvmMain.dependencies {
-            implementation(libs.lwjgl.nfd)
-            runtimeOnly("org.lwjgl:lwjgl:${libs.versions.lwjgl.get()}:natives-windows")
-            runtimeOnly("org.lwjgl:lwjgl-nfd:${libs.versions.lwjgl.get()}:natives-windows")
+            implementation(libs.flatlaf)
             implementation(libs.kotlinx.coroutinesCore)
             implementation(libs.lsp4j)
         }
