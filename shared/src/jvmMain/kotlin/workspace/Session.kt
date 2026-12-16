@@ -8,7 +8,7 @@ import java.nio.file.*
 import java.nio.file.StandardWatchEventKinds.*
 import java.util.Properties
 
-private val sessionFile by lazy {
+internal val sessionFile by lazy {
     Path.of(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), NAME, "workspace.properties")
 }
 

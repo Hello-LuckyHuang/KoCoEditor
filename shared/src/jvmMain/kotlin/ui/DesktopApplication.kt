@@ -27,6 +27,7 @@ fun launchEditor(args: Array<String>) {
     }
     Library.staticLoad()
     application {
+        val projects = remember { mutableStateMapOf<Workspace, () -> Unit>() }
         val windows = remember { mutableStateListOf(EditorWindowState(read.join(), trace)) }
         if (windows.isEmpty()) exitApplication()
         for (tab in windows) key(tab) {
@@ -35,13 +36,22 @@ fun launchEditor(args: Array<String>) {
                 Workspace(scope, tab.initial, { windows.add(EditorWindowState(loadDocument(null))) }, { windows.remove(tab) })
             }
             DisposableEffect(workspace) { onDispose { workspace.dispose() } }
+            val windowState = rememberWindowState(width = 1060.dp, height = 720.dp, position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center))
             Window(
                 onCloseRequest = workspace::closeWindow,
-                state = rememberWindowState(width = 1060.dp, height = 720.dp, position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center)),
+                state = windowState,
                 title = workspace.active?.title ?: NAME, icon = AppIcon
             ) {
+                DisposableEffect(workspace, window) {
+                    projects[workspace] = {
+                        windowState.isMinimized = false
+                        window.toFront()
+                        window.requestFocus()
+                    }
+                    onDispose { projects.remove(workspace) }
+                }
                 val scrollbars = LocalScrollbarStyle.current
-                CompositionLocalProvider(LocalScrollbarStyle provides remember(scrollbars) { scrollbars.copy(shape = CircleShape) }) {
+                CompositionLocalProvider(LocalProjectWindows provides projects, LocalScrollbarStyle provides remember(scrollbars) { scrollbars.copy(shape = CircleShape) }) {
                     EditorWindow(workspace, tab.trace)
                 }
                 if (tab.trace != null) LaunchedEffect(tab.trace) {

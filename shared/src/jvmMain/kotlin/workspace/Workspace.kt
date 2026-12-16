@@ -157,14 +157,23 @@ internal class Workspace(
     fun chooseFolder() = chooseFolder(null)
 
     private fun chooseFolder(after: Panel?) {
-        prompt = Prompt.Choose(false, folder = true) { folder ->
-            scope.launch {
-                try {
-                    useFolder(withContext(Dispatchers.IO) { folder.toRealPath() })
-                    panel = after
+        prompt = Prompt.Choose(false, folder = true) { folder -> openProject(folder, after) }
+    }
+
+    fun openProject(folder: Path, after: Panel? = null) {
+        if (blocked) return
+        changing = true
+        scope.launch {
+            try {
+                val target = withContext(Dispatchers.IO) {
+                    folder.toRealPath().also { require(Files.isDirectory(it)) { "项目目录不可用：$folder" } }
                 }
-                catch (e: Exception) { message(e.message ?: "无法打开文件夹") }
-            }
+                useFolder(target)
+                panel = after
+                refocus()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { message("无法打开项目：$folder\n${e.message.orEmpty()}") }
+            finally { changing = false }
         }
     }
 
@@ -173,6 +182,11 @@ internal class Workspace(
         root = folder
         sidebar = folder != null
         tree.reset(folder)
+        if (folder != null) scope.launch {
+            try { ProjectHistory.record(folder) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { active?.status = "无法记录最近项目：${e.message.orEmpty()}" }
+        }
     }
 
     fun show(mode: Panel) {

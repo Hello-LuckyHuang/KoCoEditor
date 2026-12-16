@@ -113,6 +113,10 @@ private fun Menus(ws: Workspace, trace: StartupTrace?) {
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(if (ws.sidebar) "panel-left-close" else "panel-left-open",
             if (ws.sidebar) "收起项目侧栏  Alt+1" else "打开项目侧栏  Alt+1", ws.sidebar) { ws.sidebar = !ws.sidebar }
+        ProjectSwitcher(ws, open == "项目", offset) { show ->
+            if (!show) { open = ""; ws.refocus() }
+            else if (!ws.blocked) open = "项目"
+        }
         Box(Modifier.padding(horizontal = 5.dp).width(1.dp).height(15.dp).background(Line))
         for (name in names) Box {
             ButtonText(name, open == name) { if (!ws.blocked) open = name }

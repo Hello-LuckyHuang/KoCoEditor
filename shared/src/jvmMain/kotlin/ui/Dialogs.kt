@@ -35,6 +35,10 @@ import java.nio.file.*
 internal fun EditorDialog(ws: Workspace, prompt: Prompt) {
     val editor = ws.active
     val title = when (prompt) {
+        is Prompt.Project -> {
+            ProjectDialog(ws, prompt.clone)
+            return
+        }
         Prompt.Settings -> {
             SettingsWindow(ws)
             return
@@ -100,10 +104,12 @@ private fun Actions(content: @Composable RowScope.() -> Unit) {
 private data class Entry(val path: Path, val folder: Boolean, val length: Long)
 
 @Composable
-private fun ColumnScope.FilesPanel(ws: Workspace, prompt: Prompt.Choose) {
+internal fun ColumnScope.FilesPanel(
+    ws: Workspace, prompt: Prompt.Choose, start: Path? = null, dismiss: () -> Unit = ws::dismiss
+) {
     val editor = ws.active
     val home = remember { Path.of(System.getProperty("user.home")) }
-    var dir by remember { mutableStateOf(editor?.path?.parent ?: ws.root ?: home) }
+    var dir by remember { mutableStateOf(start ?: editor?.path?.parent ?: ws.root ?: home) }
     val address = rememberTextFieldState(dir.toString())
     val name = rememberTextFieldState(if (prompt.save) editor?.path?.fileName?.toString() ?: "未命名.txt" else "")
     var entries by remember { mutableStateOf(emptyList<Entry>()) }
@@ -127,7 +133,7 @@ private fun ColumnScope.FilesPanel(ws: Workspace, prompt: Prompt.Choose) {
                 val path = dir.resolve(value).normalize()
                 val (folder, exists) = withContext(Dispatchers.IO) { Files.isDirectory(path) to Files.exists(path) }
                 when {
-                    folder && acceptDir -> { ws.dismiss(); prompt.accept(path) }
+                    folder && acceptDir -> { dismiss(); prompt.accept(path) }
                     folder -> go(path)
                     prompt.folder -> error = "请选择文件夹"
                     !prompt.save && !exists -> error = "文件不存在"
@@ -135,7 +141,7 @@ private fun ColumnScope.FilesPanel(ws: Workspace, prompt: Prompt.Choose) {
                         confirmation = path
                         error = "文件已存在，再次确认将覆盖此文件"
                     }
-                    else -> { ws.dismiss(); prompt.accept(path) }
+                    else -> { dismiss(); prompt.accept(path) }
                 }
             } catch (e: Exception) { error = e.message ?: "路径无效" }
             finally { checking = false }
@@ -202,7 +208,7 @@ private fun ColumnScope.FilesPanel(ws: Workspace, prompt: Prompt.Choose) {
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Label(error, Modifier.weight(1f), Syntax.ERROR)
-        ButtonText("取消", onClick = ws::dismiss)
+        ButtonText("取消", onClick = dismiss)
         if (prompt.folder) ButtonText("打开此文件夹", primary = true) { choose(address.text.toString(), true) }
         else ButtonText(if (confirmation != null) "确认覆盖" else if (prompt.save) "保存" else "打开", primary = true) { choose(name.text.toString()) }
     }
