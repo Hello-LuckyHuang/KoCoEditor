@@ -4,7 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
+import com.helloluckyhuang.mytextediter.workspace.Workspace
 import androidx.compose.foundation.text.*
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.runtime.*
@@ -35,11 +35,8 @@ import java.awt.Cursor
 import kotlin.math.*
 
 @Composable
-internal fun TerminalPanel(panel: TerminalPanelState, limit: Dp) {
-    // Keep the last frame mounted until the exit transition finishes.
-    var previous by remember { mutableStateOf(panel.current) }
-    val session = panel.current ?: previous ?: return
-    SideEffect { previous = session }
+internal fun TerminalPanel(ws: Workspace, limit: Dp) {
+    val panel = ws.terminal
     val density = LocalDensity.current.density
     // ConPTY/JediTerm require at least two rows, including at the largest font size.
     val minimum = 44f + 2 * with(LocalDensity.current) { (Appearance.current.size.coerceIn(11, 22) + 7).sp.toDp().value }
@@ -56,48 +53,21 @@ internal fun TerminalPanel(panel: TerminalPanelState, limit: Dp) {
         contentAlignment = Alignment.Center) {
         if (hovered || dragging) Box(Modifier.fillMaxWidth().height(2.dp).background(Accent))
     }
-    Column(Modifier.fillMaxWidth().height(h.dp).clip(Island).background(EditorSurface)) {
-        Row(Modifier.fillMaxWidth().tabStripSurface(), verticalAlignment = Alignment.CenterVertically) {
-            val list = rememberLazyListState()
-            LaunchedEffect(session, panel.sessions.size) {
-                val index = panel.sessions.indexOf(session)
-                val info = list.layoutInfo
-                if (index >= 0 && info.visibleItemsInfo.none {
-                        it.index == index && it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset
-                    }) list.scrollToItem(index)
-            }
-            LazyRow(Modifier.weight(1f).fillMaxHeight().tabWheel(list), state = list) {
-                items(panel.sessions, key = { it.id }) { tab ->
-                    val selected = tab === session
-                    val source = remember { MutableInteractionSource() }
-                    val name = "${tab.shell.label} ${tab.id}"
-                    Box(tabAnimation()) {
-                        WorkspaceTab(tab, selected, panel.focused, source,
-                            closeLabel = "关闭 $name", onSelect = { panel.select(tab) },
-                            onClose = { panel.kill(tab) }) {
-                            Icon("terminal", if (selected) Accent else Muted)
-                            Label(name + if (tab.ended) " · 已退出" else "",
-                                color = if (selected) InkColor else Muted, bold = selected)
-                        }
-                    }
-                }
-            }
-            IconButton("plus", "新建 PowerShell") { panel.open() }
-            ButtonText("CMD") { panel.open(shell = Shell.Cmd) }
-            IconButton("minus", "收起终端，保留会话", onClick = panel::toggle)
-            Spacer(Modifier.width(5.dp))
+    Box(Modifier.fillMaxWidth().height(h.dp)) { EditorPanes(ws, ws.groups.bottom, null) }
+}
+
+@Composable
+internal fun TerminalContent(panel: TerminalPanelState, session: TerminalSession) {
+    Column(Modifier.fillMaxSize().background(EditorSurface)) {
+        Row(Modifier.weight(1f).fillMaxWidth().padding(start = 8.dp, top = 4.dp, bottom = 4.dp)) {
+            TerminalGrid(panel, session, Modifier.weight(1f).fillMaxHeight())
+            val frame = session.screen
+            if (frame.history > 0) ScrollTrack(true, { 1.0 - frame.back.toDouble() / frame.history },
+                { frame.lines.size.toDouble() / (frame.history + frame.lines.size) }) { fraction, _ ->
+                session.scrollTo(((1 - fraction) * frame.history).roundToInt())
+            } else Spacer(Modifier.width(14.dp))
         }
-        key(session) {
-            Row(Modifier.weight(1f).fillMaxWidth().padding(start = 8.dp, top = 4.dp, bottom = 4.dp)) {
-                TerminalGrid(panel, session, Modifier.weight(1f).fillMaxHeight())
-                val frame = session.screen
-                if (frame.history > 0) ScrollTrack(true, { 1.0 - frame.back.toDouble() / frame.history },
-                    { frame.lines.size.toDouble() / (frame.history + frame.lines.size) }) { fraction, _ ->
-                    session.scrollTo(((1 - fraction) * frame.history).roundToInt())
-                } else Spacer(Modifier.width(14.dp))
-            }
-            if (session.status.isNotEmpty()) Label(session.status, Modifier.fillMaxWidth().padding(8.dp, 3.dp), Muted)
-        }
+        if (session.status.isNotEmpty()) Label(session.status, Modifier.fillMaxWidth().padding(8.dp, 3.dp), Muted)
     }
 }
 
@@ -258,10 +228,18 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
         selection = TextRange.Zero
     }
     fun paste() { clipboard.getText()?.text?.let(session::paste) }
-    LaunchedEffect(panel.focus) { withFrameNanos { }; focus.requestFocus() }
+    LaunchedEffect(panel.focus) {
+        if (panel.requested === session) {
+            withFrameNanos { }
+            if (panel.requested === session) focus.requestFocus()
+        }
+    }
     DisposableEffect(session) {
         session.display(true)
-        onDispose { session.display(false); panel.focused = false }
+        onDispose {
+            session.display(false)
+            if (panel.focusedSession === session) panel.focusedSession = null
+        }
     }
     val selected = if (selection.collapsed || selection.max > output.length) output else buildAnnotatedString {
         append(output)
@@ -301,7 +279,11 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
                 input = TextFieldValue()
             } else input = next
         }, modifier = Modifier.offset { IntOffset(x, y) }.width(160.dp).height(rowHeight)
-            .focusRequester(focus).onFocusChanged { focused = it.isFocused; panel.focused = focused },
+            .focusRequester(focus).onFocusChanged {
+                focused = it.isFocused
+                if (focused) panel.focusedSession = session
+                else if (panel.focusedSession === session) panel.focusedSession = null
+            },
             textStyle = style, cursorBrush = SolidColor(if (input.composition == null) Color.Transparent else cursor),
             singleLine = true, readOnly = session.ended)
         Canvas(Modifier.fillMaxSize().pointerInput(session, metrics) {
@@ -317,6 +299,7 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
                             p.consume()
                         }
                         event.type == PointerEventType.Press -> {
+                            if (panel.requested !== session) panel.select(session)
                             focus.requestFocus()
                             anchor = hit(p.position)
                             if (event.buttons.isSecondaryPressed) menu = IntOffset(p.position.x.roundToInt(), p.position.y.roundToInt())

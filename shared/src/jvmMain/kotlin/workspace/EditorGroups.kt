@@ -3,6 +3,7 @@ package com.helloluckyhuang.mytextediter.workspace
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Rect
 import com.helloluckyhuang.mytextediter.app.Editor
+import com.helloluckyhuang.mytextediter.terminal.TerminalSession
 import kotlin.math.abs
 
 private const val MAX_PANES = 4
@@ -11,6 +12,7 @@ internal enum class Direction(val horizontal: Boolean, val before: Boolean, val 
     Up(false, true, "上"), Down(false, false, "下"), Left(true, true, "左"), Right(true, false, "右")
 }
 
+internal interface DockTab
 internal sealed interface Pane
 internal class Branch(val horizontal: Boolean, a: Pane, b: Pane) : Pane {
     var first by mutableStateOf(a)
@@ -19,23 +21,27 @@ internal class Branch(val horizontal: Boolean, a: Pane, b: Pane) : Pane {
 }
 
 internal class EditorGroup : Pane {
-    val tabs = mutableStateListOf<Editor>()
-    var selected by mutableStateOf<Editor?>(null)
+    val items = mutableStateListOf<DockTab>()
+    val tabs by derivedStateOf { items.filterIsInstance<Editor>() }
+    var active by mutableStateOf<DockTab?>(null)
+    val selected get() = active as? Editor
     var bounds = Rect.Zero
     val second = Any()
     val paired = mutableStateListOf<Editor>()
     var innerRatio by mutableFloatStateOf(.5f)
-    fun add(tab: Editor, index: Int = tabs.size) {
-        if (tab !in tabs) tabs.add(index.coerceIn(0, tabs.size), tab)
-        if (selected == null) selected = tab
+    fun add(tab: DockTab, index: Int = items.size) {
+        if (tab !in items) items.add(index.coerceIn(0, items.size), tab)
+        if (active == null) active = tab
     }
-    fun remove(tab: Editor) {
-        val i = tabs.indexOf(tab)
+    fun remove(tab: DockTab) {
+        val i = items.indexOf(tab)
         if (i < 0) return
-        if (paired.remove(tab)) tab.releaseView(second)
-        tab.releaseView(this)
-        tabs.removeAt(i)
-        if (selected === tab) selected = tabs.getOrNull(i) ?: tabs.lastOrNull()
+        if (tab is Editor) {
+            if (paired.remove(tab)) tab.releaseView(second)
+            tab.releaseView(this)
+        }
+        items.removeAt(i)
+        if (active === tab) active = items.getOrNull(i) ?: items.lastOrNull()
     }
 }
 
@@ -45,6 +51,8 @@ internal class EditorGroups(initial: List<Editor>) {
     var root by mutableStateOf<Pane>(current)
         private set
     val leaves = mutableStateListOf(current)
+    val bottom = EditorGroup()
+    val all get() = leaves + bottom
     var secondary by mutableStateOf(false)
     val key get() = if (secondary) current.second else current
 
@@ -56,15 +64,15 @@ internal class EditorGroups(initial: List<Editor>) {
         if (visibleCount > MAX_PANES && group.paired.remove(tab)) tab.releaseView(group.second)
     }
 
-    fun owner(tab: Editor) = if (tab in current.tabs) current else leaves.firstOrNull { tab in it.tabs }
-    fun shared(tab: Editor) = leaves.count { tab in it.tabs } > 1
+    fun owner(tab: DockTab) = if (tab in current.items) current else all.firstOrNull { tab in it.items }
+    fun shared(tab: Editor) = all.count { tab in it.tabs } > 1
 
     fun select(group: EditorGroup, tab: Editor, inner: Boolean = false): Boolean {
-        if (group !in leaves || tab !in group.tabs) return false
+        if (group !in all || tab !in group.tabs) return false
         val right = inner && tab in group.paired && (group.selected in group.paired || visibleCount < MAX_PANES)
         if (!tab.focusView(if (right) group.second else group)) return false
         current = group
-        group.selected = tab
+        group.active = tab
         fitSelected(group)
         secondary = right
         return true
@@ -79,11 +87,12 @@ internal class EditorGroups(initial: List<Editor>) {
         return node
     }
 
-    fun remove(group: EditorGroup, tab: Editor) {
-        if (group === current && group.selected === tab) secondary = false
+    fun remove(group: EditorGroup, tab: DockTab) {
+        if (group === current && group.active === tab) secondary = false
         group.remove(tab)
         fitSelected(group)
-        if (group.tabs.isEmpty() && leaves.size > 1) {
+        if (group === bottom && group.items.isEmpty() && current === bottom) current = leaves.first()
+        if (group !== bottom && group.items.isEmpty() && leaves.size > 1) {
             root = checkNotNull(replace(root, group, null))
             leaves.remove(group)
             if (current === group) current = leaves.first()
@@ -91,7 +100,7 @@ internal class EditorGroups(initial: List<Editor>) {
     }
 
     fun forget(tab: Editor) {
-        leaves.toList().forEach { remove(it, tab) }
+        all.forEach { remove(it, tab) }
     }
 
     fun neighbor(group: EditorGroup, dir: Direction): EditorGroup? {
@@ -119,6 +128,7 @@ internal class EditorGroups(initial: List<Editor>) {
 
     fun split(group: EditorGroup, dir: Direction): EditorGroup? {
         if (visibleCount >= MAX_PANES) return null
+        if (group === bottom) return null
         val target = EditorGroup()
         val branch = if (dir.before) Branch(dir.horizontal, target, group) else Branch(dir.horizontal, group, target)
         root = checkNotNull(replace(root, group, branch))
@@ -129,36 +139,55 @@ internal class EditorGroups(initial: List<Editor>) {
 
 private fun Workspace.limitReached() = message("当前窗口最多可显示 ${MAX_PANES} 个编辑面板。请先关闭或合并一个面板，再拆分。")
 
-internal fun Workspace.dropTab(source: EditorGroup, tab: Editor, target: EditorGroup, index: Int) {
-    if (blocked || source !in groups.leaves || target !in groups.leaves || tab !in source.tabs) return
+internal fun Workspace.dropTab(source: EditorGroup, tab: DockTab, target: EditorGroup, index: Int) {
+    if (blocked || source !in groups.all || target !in groups.all || tab !in source.items) return
     if (source === target) {
-        val from = source.tabs.indexOf(tab)
-        val to = (if (index > from) index - 1 else index).coerceIn(source.tabs.indices)
-        if (from != to) source.tabs.add(to, source.tabs.removeAt(from))
+        val from = source.items.indexOf(tab)
+        val to = (if (index > from) index - 1 else index).coerceIn(source.items.indices)
+        if (from != to) source.items.add(to, source.items.removeAt(from))
     } else {
-        if (tab in target.tabs) {
-            focusGroup(target, tab)
-            message("目标面板已打开此标签。")
-            return
+        if (tab is Editor) {
+            if (tab in target.items) {
+                focusGroup(target, tab)
+                message("目标面板已打开此标签。")
+                return
+            }
+            if (tab.busy || tab.doc.loadingEdit || tab.doc.hasPendingCommands) {
+                message("文件正在更新，请稍后再移动标签。")
+                return
+            }
+            tab.moveView(source, target)
         }
-        if (tab.busy || tab.doc.loadingEdit || tab.doc.hasPendingCommands) {
-            message("文件正在更新，请稍后再移动标签。")
-            return
-        }
-        tab.moveView(source, target)
         target.add(tab, index)
         groups.remove(source, tab)
     }
-    tab.preview = false
-    focusGroup(target, tab)
+    when (tab) {
+        is Editor -> {
+            tab.preview = false
+            focusGroup(target, tab)
+        }
+        is TerminalSession -> terminal.select(tab)
+    }
 }
 
 internal fun Workspace.divide(group: EditorGroup, tab: Editor, dir: Direction, move: Boolean = false) {
     if (blocked || tab !in group.tabs || tab.busy || tab.doc.loadingEdit || tab.doc.hasPendingCommands) return
+    if (group === groups.bottom) {
+        val main = groups.leaves.first()
+        if (move) dropTab(group, tab, main, main.items.size)
+        else {
+            if (tab !in main.items) {
+                tab.duplicateView(group, main)
+                main.add(tab)
+            }
+            focusGroup(main, tab)
+        }
+        return
+    }
     val neighbor = if (move) groups.neighbor(group, dir) else null
-    if (move && neighbor == null && group.tabs.size == 1) return
+    if (move && neighbor == null && group.items.size == 1) return
     val target = neighbor ?: groups.split(group, dir) ?: return limitReached()
-    if (move) return dropTab(group, tab, target, target.tabs.size)
+    if (move) return dropTab(group, tab, target, target.items.size)
     tab.duplicateView(if (group === groups.current && tab === active) groups.key else group, target)
     target.add(tab)
     focusGroup(target, tab)

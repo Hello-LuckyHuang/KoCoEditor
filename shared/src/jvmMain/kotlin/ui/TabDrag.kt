@@ -14,16 +14,17 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.unit.*
 import com.helloluckyhuang.mytextediter.app.Editor
-import com.helloluckyhuang.mytextediter.app.StartupTrace
+import com.helloluckyhuang.mytextediter.terminal.TerminalSession
 import com.helloluckyhuang.mytextediter.ui.components.*
 import com.helloluckyhuang.mytextediter.workspace.*
 import kotlin.math.roundToInt
 
 private class Strip(val bounds: Rect, val state: LazyListState)
-private class Drop(val group: EditorGroup, val index: Int, val marker: Rect?)
+private class Drop(val group: EditorGroup, val index: Int, val marker: Rect?, val bounds: Rect = group.bounds)
 private class TabDrag(val ws: Workspace) {
     val strips = mutableMapOf<EditorGroup, Strip>()
-    var tab by mutableStateOf<Editor?>(null)
+    var hiddenDock = Rect.Zero
+    var tab by mutableStateOf<DockTab?>(null)
     var point by mutableStateOf(Offset.Zero)
     var drop by mutableStateOf<Drop?>(null)
 
@@ -33,10 +34,13 @@ private class TabDrag(val ws: Workspace) {
     }
 
     private fun destination(source: EditorGroup, at: Offset): Drop? {
-        val group = ws.groups.leaves.firstOrNull { at in it.bounds } ?: return null
+        val bottom = ws.groups.bottom
+        if (!ws.terminal.visible && at in hiddenDock) return Drop(bottom, bottom.items.size, null, hiddenDock)
+        val group = if (ws.terminal.visible && at in bottom.bounds) bottom
+            else ws.groups.leaves.firstOrNull { at in it.bounds } ?: return null
         val strip = strips[group]
         if (strip == null || at !in strip.bounds)
-            return if (group === source) null else Drop(group, group.tabs.size, null)
+            return if (group === source) null else Drop(group, group.items.size, null)
         val items = strip.state.layoutInfo.visibleItemsInfo
         val x = at.x - strip.bounds.left
         val before = items.firstOrNull { x < it.offset + it.size / 2f }
@@ -61,7 +65,7 @@ internal fun Modifier.dropStrip(group: EditorGroup, state: LazyListState): Modif
 }
 
 @Composable
-internal fun Modifier.dragTab(group: EditorGroup, editor: Editor): Modifier {
+internal fun Modifier.dragTab(group: EditorGroup, editor: DockTab): Modifier {
     val drag = LocalDrag.current
     val position = remember { arrayOfNulls<LayoutCoordinates>(1) }
     return onGloballyPositioned { position[0] = it }.pointerInput(group, editor, drag) {
@@ -99,30 +103,41 @@ internal fun Modifier.dragTab(group: EditorGroup, editor: Editor): Modifier {
 }
 
 @Composable
-internal fun EditorSurfaceWithDrag(ws: Workspace, trace: StartupTrace?) {
+internal fun EditorSurfaceWithDrag(ws: Workspace, content: @Composable () -> Unit) {
+    val dockHeight = with(androidx.compose.ui.platform.LocalDensity.current) { 44.dp.toPx() }
     val drag = remember(ws) { TabDrag(ws) }
     var origin by remember { mutableStateOf(Offset.Zero) }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.onPreviewKeyEvent {
+    Box(Modifier.fillMaxSize().onGloballyPositioned {
+        origin = it.positionInRoot()
+        val bounds = it.boundsInRoot()
+        drag.hiddenDock = bounds.copy(top = bounds.bottom - minOf(bounds.height / 4, dockHeight))
+    }.onPreviewKeyEvent {
         if (drag.tab != null && it.key == Key.Escape && it.type == KeyEventType.KeyDown) {
             drag.clear()
             true
         } else false
     }) {
-        CompositionLocalProvider(LocalDrag provides drag) { EditorPanes(ws, ws.groups.root, trace) }
+        CompositionLocalProvider(LocalDrag provides drag, content = content)
         val editor = drag.tab ?: return@Box
         val color = Accent
         Canvas(Modifier.matchParentSize()) {
             val drop = drag.drop ?: return@Canvas
-            val rect = drop.group.bounds.translate(-origin)
+            val rect = drop.bounds.translate(-origin)
             val marker = drop.marker?.translate(-origin)
             if (marker == null) drawRoundRect(color.copy(alpha = .09f), rect.topLeft, rect.size, CornerRadius(6.dp.toPx()))
             drawRoundRect(color, rect.topLeft, rect.size, CornerRadius(6.dp.toPx()), Stroke(1.5.dp.toPx()))
             if (marker != null) drawLine(color, marker.topLeft, marker.bottomLeft, 3.dp.toPx())
         }
-        Label(editor.path?.fileName?.toString() ?: editor.virtualName ?: "未命名",
+        val title = when (editor) {
+            is Editor -> editor.path?.fileName?.toString() ?: editor.virtualName ?: "未命名"
+            is TerminalSession -> editor.name
+            else -> return@Box
+        }
+        Label(if (drag.drop?.group === ws.groups.bottom && !ws.terminal.visible) "移至下边栏 · $title" else title,
             Modifier.offset {
                 val p = drag.point - origin
-                IntOffset(p.x.roundToInt() + 10.dp.roundToPx(), p.y.roundToInt() + 12.dp.roundToPx())
+                IntOffset(p.x.roundToInt() + 10.dp.roundToPx(), p.y.roundToInt() +
+                    (if (drag.drop?.group === ws.groups.bottom) -38.dp else 12.dp).roundToPx())
             }.widthIn(max = 230.dp).controlSurface(Surface, CompactShape, Accent)
                 .padding(horizontal = 10.dp, vertical = 5.dp))
     }

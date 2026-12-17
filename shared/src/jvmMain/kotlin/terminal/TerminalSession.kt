@@ -15,6 +15,7 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.selects.select
 
 internal enum class Shell(val label: String, val args: List<String>) {
     PowerShell("PowerShell", listOf("WindowsPowerShell\\v1.0\\powershell.exe", "-NoLogo")),
@@ -23,7 +24,8 @@ internal enum class Shell(val label: String, val args: List<String>) {
 
 internal class Screen(val lines: List<TerminalLine>, val x: Int, val y: Int, val history: Int, val back: Int)
 
-internal class TerminalSession(val id: Int, val shell: Shell, val directory: Path) : TerminalDisplay, TerminalOutputStream {
+internal class TerminalSession(val id: Int, val shell: Shell, val directory: Path) : TerminalDisplay, TerminalOutputStream, com.helloluckyhuang.mytextediter.workspace.DockTab {
+    val name get() = "${shell.label} $id"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val redraw = Channel<Unit>(Channel.CONFLATED)
     private val input = Channel<ByteArray>(Channel.UNLIMITED)
@@ -80,17 +82,27 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
                 }
                 terminal.resize(size, RequestOrigin.User)
                 status = ""
+                // Serialize writes with ConPTY resizing. A dock change must finish before
+                // the next keystroke, even if the user keeps typing during the move.
                 val writer = scope.launch {
-                    try { for (bytes in input) tty.write(bytes) }
-                    catch (e: java.io.IOException) { if (pty.isAlive) status = e.message.orEmpty() }
-                }
-                val resize = scope.launch {
-                    for (next in sizes) {
-                        try {
-                            terminal.resize(next, RequestOrigin.User)
-                            pty.winSize = WinSize(next.columns, next.rows)
-                            redraw.trySend(Unit)
-                        } catch (e: Exception) { if (pty.isAlive) status = e.message.orEmpty() }
+                    var applied = size
+                    while (isActive) {
+                        select<Unit> {
+                            sizes.onReceive { next ->
+                                if (next != applied) {
+                                    try {
+                                        terminal.resize(next, RequestOrigin.User)
+                                        pty.winSize = WinSize(next.columns, next.rows)
+                                        applied = next
+                                        redraw.trySend(Unit)
+                                    } catch (e: Exception) { if (pty.isAlive) status = e.message.orEmpty() }
+                                }
+                            }
+                            input.onReceive { bytes ->
+                                try { tty.write(bytes) }
+                                catch (e: java.io.IOException) { if (pty.isAlive) status = e.message.orEmpty() }
+                            }
+                        }
                     }
                 }
                 try {
@@ -98,7 +110,7 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
                     val emulator = JediEmulator(stream, terminal)
                     while (isActive && emulator.hasNext()) emulator.next()
                     status = "已退出 · " + pty.waitFor()
-                } finally { writer.cancel(); resize.cancel() }
+                } finally { writer.cancel() }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { status = e.message ?: "终端连接失败" }
             catch (e: LinkageError) { status = e.message ?: "终端原生组件加载失败" }

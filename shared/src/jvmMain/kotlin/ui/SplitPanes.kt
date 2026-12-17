@@ -67,14 +67,18 @@ internal fun EditorPanes(ws: Workspace, node: Pane, trace: StartupTrace?) {
             { EditorPanes(ws, node.first, trace) }, { EditorPanes(ws, node.second, trace) })
         is EditorGroup -> key(node) {
             val editor = node.selected
+            val session = node.active as? com.helloluckyhuang.mytextediter.terminal.TerminalSession
             Column(Modifier.fillMaxSize().onGloballyPositioned { node.bounds = it.boundsInRoot() }
                 .clip(Island).background(Surface)) {
-                AnimatedVisibility(editor != null,
+                AnimatedVisibility(node.active != null,
                     enter = expandVertically(tween(Appearance.duration(140)), expandFrom = Alignment.Top) + fadeIn(tween(Appearance.duration(120))),
                     exit = shrinkVertically(tween(Appearance.duration(140)), shrinkTowards = Alignment.Top) + fadeOut(tween(Appearance.duration(100)))) {
                     TabStrip(ws, node, trace)
                 }
-                if (editor == null) EmptyWorkspace(ws, trace)
+                if (session != null) key(session) { TerminalContent(ws.terminal, session) }
+                else if (editor == null) {
+                    if (node !== ws.groups.bottom) EmptyWorkspace(ws, trace)
+                }
                 else key(editor) {
                     @Composable fun content(inner: Boolean) {
                         val view = if (inner) node.second else node

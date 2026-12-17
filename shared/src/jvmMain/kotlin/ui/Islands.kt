@@ -19,6 +19,7 @@ import com.helloluckyhuang.mytextediter.app.*
 import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.ui.components.*
 import com.helloluckyhuang.mytextediter.workspace.*
+import com.helloluckyhuang.mytextediter.terminal.*
 import kotlinx.coroutines.launch
 
 internal val Chrome get() = tone(Color(0xFFEEF0F3), 0xFF191B1F)
@@ -61,19 +62,24 @@ private fun StartAction(icon: String, title: String, shortcut: String, run: () -
 @Composable
 internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
     val list = rememberLazyListState()
-    val active = group.selected
+    val active = group.active
     val tabs = group.tabs
-    val focused = ws.groups.current === group
+    val entries = group.items
+    val bottom = group === ws.groups.bottom
+    val focused = ws.groups.current === group && !ws.terminal.focused
     fun newTab() {
-        group.selected?.let { ws.focusGroup(group, it) }
+        if (bottom) return ws.terminal.open()
+        if (group.active is TerminalSession) ws.terminal.select(group.active as TerminalSession)
+        else group.selected?.let { ws.focusGroup(group, it) }
         ws.newTab()
     }
     var menu by remember { mutableStateOf<Editor?>(null) }
-    LaunchedEffect(active, tabs.size) {
-        val i = active?.let { tabs.indexOf(it) } ?: -1
+    LaunchedEffect(active, entries.toList()) {
+        withFrameNanos { }
+        val i = active?.let { entries.indexOf(it) } ?: -1
         val info = list.layoutInfo
         if (i >= 0 && info.visibleItemsInfo.none { it.index == i && it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset })
-            list.scrollToItem(i)
+            list.requestScrollToItem(i)
     }
     Row(Modifier.fillMaxWidth().tabStripSurface().drawWithContent {
         drawContent()
@@ -85,8 +91,22 @@ internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
                 if (list.layoutInfo.visibleItemsInfo.none { at.x >= it.offset && at.x < it.offset + it.size }) newTab()
             })
         }.tabWheel(list), state = list) {
-            items(tabs, key = { it }) { tab ->
+            items(entries, key = { it }) { tab ->
                 val selected = active === tab
+                if (tab is TerminalSession) {
+                    val source = remember { MutableInteractionSource() }
+                    Box(tabAnimation()) {
+                        WorkspaceTab(tab, selected, ws.terminal.focusedSession === tab, source,
+                            drag = Modifier.dragTab(group, tab), closeLabel = "关闭 ${tab.name}",
+                            onSelect = { ws.terminal.select(tab) }, onClose = { ws.terminal.kill(tab) }) {
+                            Icon("terminal", if (selected) Accent else Muted)
+                            Label(tab.name + if (tab.ended) " · 已退出" else "",
+                                color = if (selected) InkColor else Muted, bold = selected)
+                        }
+                    }
+                    return@items
+                }
+                if (tab !is Editor) return@items
                 fun close() = ws.closeViews(group, listOf(tab))
                 val interaction = remember { MutableInteractionSource() }
                 val hover by interaction.collectIsHoveredAsState()
@@ -122,10 +142,16 @@ internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
                 }
             }
         }
-        if (active != null) IconButton("split-editor", "向右拆分  Ctrl+\\") {
-            ws.divide(group, active, Direction.Right)
+        if (bottom) {
+            IconButton("plus", "新建 PowerShell") { ws.terminal.open() }
+            ButtonText("CMD") { ws.terminal.open(shell = Shell.Cmd) }
+            IconButton("minus", "收起下边栏，保留标签", onClick = ws.terminal::toggle)
+        } else {
+            if (active is Editor) IconButton("split-editor", "向右拆分  Ctrl+\\") {
+                ws.divide(group, active, Direction.Right)
+            }
+            IconButton("plus", "新建标签  Ctrl+N", onClick = ::newTab)
         }
-        IconButton("plus", "新建标签  Ctrl+N", onClick = ::newTab)
         Spacer(Modifier.width(5.dp))
     }
 }

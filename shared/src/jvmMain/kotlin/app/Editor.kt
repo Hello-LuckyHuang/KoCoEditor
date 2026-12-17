@@ -58,7 +58,7 @@ internal sealed interface Prompt {
 
 internal class Editor(
     private val scope: CoroutineScope, initial: Loaded, val workspace: Workspace
-) {
+) : com.helloluckyhuang.mytextediter.workspace.DockTab {
     var request: Job? = null
     var virtualName: String? = null
     var preview by mutableStateOf(false)

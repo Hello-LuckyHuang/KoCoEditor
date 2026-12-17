@@ -81,6 +81,7 @@ internal class Workspace(
 
     private fun selectTab(tab: Editor, group: EditorGroup = groups.owner(tab) ?: groups.current, secondary: Boolean = false) {
         if (!groups.select(group, tab, secondary)) return
+        terminal.editorSelected()
         tab.lastUsed = System.nanoTime()
         tab.focus++
     }
@@ -209,7 +210,7 @@ internal class Workspace(
     }
 
     fun closeViews(group: EditorGroup, items: List<Editor>) {
-        if (blocked || group !in groups.leaves) return
+        if (blocked || group !in groups.all) return
         val targets = items.filter { it in group.tabs }
         val (shared, last) = targets.partition { groups.shared(it) }
         if (shared.any { it.busy || it.doc.loadingEdit || it.doc.hasPendingCommands }) return
@@ -280,7 +281,7 @@ internal class Workspace(
             }
             canReopen = closed.isNotEmpty()
             afterClose()
-            if (tabs.isEmpty() && root == null && Appearance.current.closeEmpty) closeTabs(emptyList(), true) else refocus()
+            if (groups.all.all { it.items.isEmpty() } && root == null && Appearance.current.closeEmpty) closeTabs(emptyList(), true) else refocus()
         }
         advance()
     }

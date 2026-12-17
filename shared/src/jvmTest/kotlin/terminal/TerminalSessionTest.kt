@@ -1,6 +1,15 @@
 package com.helloluckyhuang.mytextediter.terminal
 
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import kotlin.math.roundToInt
@@ -17,6 +26,10 @@ import com.helloluckyhuang.mytextediter.ui.*
 import com.jediterm.terminal.TextStyle
 import com.jediterm.terminal.model.CharBuffer
 import com.jediterm.terminal.model.TerminalLine
+import com.helloluckyhuang.mytextediter.workspace.*
+import com.helloluckyhuang.mytextediter.app.loadDocument
+import com.helloluckyhuang.mytextediter.editor.LineMetrics
+import com.helloluckyhuang.mytextediter.text.Row
 import kotlinx.coroutines.*
 import java.nio.file.Files
 import java.nio.file.Path
@@ -257,6 +270,149 @@ class TerminalSessionTest {
                 assertTrue((y until y + metrics.height).any { py -> (0 until x).any { pixels[it, py].red > 0.5f } })
                 assertTrue((y + metrics.height until viewport).all { py -> (0..x).all { pixels[it, py].alpha == 0f } })
             }
+        }
+    }
+
+    @Test fun mixedTabReorderAndDocking() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val ws = Workspace(scope, loadDocument(null), {}, {})
+        try {
+            val main = ws.groups.current
+            val bottom = ws.groups.bottom
+            ws.newTab()
+            val file = assertNotNull(ws.active)
+            val doc = file.doc
+            doc.resize(800, 400, 32, 16, 8, object : LineMetrics {
+                override fun xAt(row: Row, column: Int) = column * 8
+                override fun columnAt(row: Row, x: Int) = x / 8
+            })
+            doc.insert("未保存")
+            runBlocking { withTimeout(5000) { while (!file.dirty || doc.loadingEdit || doc.hasPendingCommands) delay(10) } }
+            assertTrue(file.dirty)
+            ws.dropTab(main, file, bottom, 0)
+            assertTrue(ws.terminal.visible)
+            assertTrue(main.items.isEmpty())
+            assertSame(doc, file.view(bottom))
+            ws.terminal.toggle()
+            assertFalse(ws.terminal.visible)
+            ws.activate(file)
+            assertTrue(ws.terminal.visible)
+            ws.terminal.open()
+            val a = assertNotNull(ws.terminal.current)
+            ws.terminal.open()
+            val b = assertNotNull(ws.terminal.current)
+            ws.dropTab(bottom, b, bottom, 0)
+            assertEquals(listOf<DockTab>(b, file, a), bottom.items.toList())
+            ws.dropTab(bottom, b, bottom, 3)
+            assertEquals(listOf<DockTab>(file, a, b), bottom.items.toList())
+            ws.dropTab(bottom, a, main, 0)
+            ws.dropTab(bottom, file, main, 1)
+            assertSame(doc, ws.active?.doc)
+            assertTrue(file.dirty)
+            ws.dropTab(bottom, b, main, 1)
+            assertEquals(listOf<DockTab>(a, b, file), main.items.toList())
+            assertFalse(ws.terminal.visible)
+            ws.dropTab(main, a, bottom, 0)
+            assertTrue(ws.terminal.visible)
+            ws.terminal.kill(a)
+            assertFalse(ws.terminal.visible)
+            assertSame(b, main.active)
+            ws.terminal.kill(b)
+            assertSame(file, ws.active)
+            ws.divide(main, file, Direction.Right)
+            val other = ws.groups.current
+            ws.dropTab(main, file, bottom, 0)
+            ws.dropTab(other, file, bottom, 0)
+            assertEquals(1, bottom.items.size)
+            assertSame(file, other.selected)
+            ws.closeViews(bottom, listOf(file))
+            assertTrue(bottom.items.isEmpty())
+            assertSame(file, ws.active)
+        } finally {
+            ws.dispose()
+            scope.cancel()
+        }
+    }
+
+    @Test fun dockRunningShellWithoutRestart() = checkShell(Shell.Cmd) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val ws = Workspace(scope, loadDocument(null), {}, {})
+        val main = ws.groups.current
+        val bottom = ws.groups.bottom
+        try {
+            bottom.add(this)
+            ws.terminal.select(this)
+            write("set MTE_DOCK=SESSION_PRESERVED\r")
+            await("set variable") { lines().count { it.endsWith(">") } >= 1 && lines().any { it.contains("MTE_DOCK=") } }
+            display(false)
+            ws.dropTab(bottom, this, main, 0)
+            display(true)
+            resize(90, 12)
+            write("echo %MTE_DOCK%\r")
+            await("moved session") { "SESSION_PRESERVED" in lines() && screen.lines.size == 12 }
+            ws.dropTab(main, this, bottom, 0)
+            assertSame(this, bottom.active)
+            assertTrue(main.items.isEmpty())
+            write("echo %MTE_DOCK%\r")
+            await("returned session") { lines().count { it == "SESSION_PRESERVED" } == 2 }
+        } finally {
+            ws.dispose()
+            scope.cancel()
+        }
+    }
+
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test fun dragAcrossComposeStrips() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val ws = Workspace(scope, loadDocument(null), {}, {})
+        val main = ws.groups.current
+        val bottom = ws.groups.bottom
+        main.bounds = Rect(0f, 0f, 800f, 200f)
+        bottom.bounds = Rect(0f, 200f, 800f, 400f)
+        ws.newTab()
+        val file = assertNotNull(ws.active)
+        ws.terminal.open()
+        val a = assertNotNull(ws.terminal.current)
+        ws.terminal.open()
+        val b = assertNotNull(ws.terminal.current)
+        val scene = ImageComposeScene(800, 400) {
+            EditorSurfaceWithDrag(ws) {
+                Column {
+                    Box(Modifier.height(200.dp)) { TabStrip(ws, main, null) }
+                    if (ws.terminal.visible) Box(Modifier.height(200.dp)) { TabStrip(ws, bottom, null) }
+                }
+            }
+        }
+        try {
+            var time = 0L
+            fun frame() { time += 300_000_000L; scene.render(time).close() }
+            fun drag(y: Float, end: Offset) {
+                frame()
+                frame()
+                scene.sendPointerEvent(PointerEventType.Press, Offset(40f, y), buttons = PointerButtons(isPrimaryPressed = true), button = PointerButton.Primary)
+                scene.sendPointerEvent(PointerEventType.Move, Offset(70f, y), buttons = PointerButtons(isPrimaryPressed = true))
+                scene.sendPointerEvent(PointerEventType.Move, end, buttons = PointerButtons(isPrimaryPressed = true))
+                frame()
+                scene.sendPointerEvent(PointerEventType.Release, end, button = PointerButton.Primary)
+                frame()
+            }
+            drag(218f, Offset(460f, 218f))
+            assertEquals(listOf<DockTab>(b, a), bottom.items.toList())
+            drag(218f, Offset(300f, 18f))
+            assertSame(b, main.active)
+            drag(18f, Offset(5f, 218f))
+            assertSame(file, bottom.active)
+            assertEquals(listOf<DockTab>(file, a), bottom.items.toList())
+            ws.terminal.toggle()
+            assertFalse(ws.terminal.visible)
+            drag(18f, Offset(240f, 386f))
+            assertTrue(ws.terminal.visible)
+            assertSame(b, bottom.active)
+            assertTrue(main.items.isEmpty())
+        } finally {
+            scene.close()
+            ws.dispose()
+            scope.cancel()
         }
     }
 }

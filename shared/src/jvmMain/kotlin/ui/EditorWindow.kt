@@ -213,14 +213,16 @@ internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) 
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
                 val limit = maxHeight - 112.dp
-                Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.weight(1f)) { EditorSurfaceWithDrag(ws, trace) }
-                    AnimatedVisibility(ws.terminal.visible,
-                        enter = expandVertically(tween(Appearance.duration(165)), expandFrom = Alignment.Bottom) +
-                            fadeIn(tween(Appearance.duration(110))),
-                        exit = shrinkVertically(tween(Appearance.duration(145)), shrinkTowards = Alignment.Bottom) +
-                            fadeOut(tween(Appearance.duration(115)))) {
-                        Column { TerminalPanel(ws.terminal, limit) }
+                EditorSurfaceWithDrag(ws) {
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f)) { EditorPanes(ws, ws.groups.root, trace) }
+                        AnimatedVisibility(ws.terminal.visible,
+                            enter = expandVertically(tween(Appearance.duration(165)), expandFrom = Alignment.Bottom) +
+                                fadeIn(tween(Appearance.duration(110))),
+                            exit = shrinkVertically(tween(Appearance.duration(145)), shrinkTowards = Alignment.Bottom) +
+                                fadeOut(tween(Appearance.duration(115)))) {
+                            Column { TerminalPanel(ws, limit) }
+                        }
                     }
                 }
             }
