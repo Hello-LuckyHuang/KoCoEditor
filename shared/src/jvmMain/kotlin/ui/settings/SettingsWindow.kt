@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -16,7 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
@@ -37,12 +35,9 @@ import com.helloluckyhuang.mytextediter.settings.EditorSettings
 import com.helloluckyhuang.mytextediter.settings.MAX_SIZE
 import com.helloluckyhuang.mytextediter.settings.MIN_SIZE
 import com.helloluckyhuang.mytextediter.text.TAB_SIZE
-import com.helloluckyhuang.mytextediter.ui.Command
-import com.helloluckyhuang.mytextediter.ui.CommandPopup
 import com.helloluckyhuang.mytextediter.ui.components.Accent
 import com.helloluckyhuang.mytextediter.ui.components.ButtonText
 import com.helloluckyhuang.mytextediter.ui.components.choiceSurface
-import com.helloluckyhuang.mytextediter.ui.components.CompactShape
 import com.helloluckyhuang.mytextediter.ui.components.controlSurface
 import com.helloluckyhuang.mytextediter.ui.components.Field
 import com.helloluckyhuang.mytextediter.ui.components.InkColor
@@ -288,7 +283,7 @@ private fun SettingsNavigation(current: SettingsPage?, select: (SettingsPage) ->
                 .selectable(selected, interaction, indication = null, role = Role.Tab) { select(page) },
                 verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(3.dp).height(23.dp).background(if (selected) Accent else Color.Transparent, CircleShape))
-                Label(uiText(page.title), Modifier.padding(start = 16.dp), if (selected) Accent else InkColor, selected)
+                SettingText(uiText(page.title), Modifier.padding(start = 16.dp), if (selected) Accent else InkColor, bold = selected)
             }
         }
     }
@@ -296,8 +291,8 @@ private fun SettingsNavigation(current: SettingsPage?, select: (SettingsPage) ->
 
 @Composable
 private fun Section(title: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Label(title, color = Accent, bold = true)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        SettingText(title, Modifier.widthIn(max = 350.dp), color = Accent, bold = true)
         Box(Modifier.padding(start = 10.dp).weight(1f).height(1.dp).background(Line))
     }
 }
@@ -464,7 +459,9 @@ internal fun SettingsWindow(ws: Workspace) {
                         }
                         Field(filter, Modifier.fillMaxWidth().focusRequester(filterFocus))
                     }
-                    SettingsNavigation(if (filtering) null else page) { clearFilter(); page = it }
+                    Box(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                        SettingsNavigation(if (filtering) null else page) { clearFilter(); page = it }
+                    }
                 }
                 Box(Modifier.fillMaxHeight().width(1.dp).background(Line))
                 Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 22.dp, vertical = 16.dp),
@@ -481,9 +478,8 @@ internal fun SettingsWindow(ws: Workspace) {
                             }
                             if (filtering && (showFont || showSize)) Section(SettingsPage.Font.title)
                             if (showFont) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Label("搜索系统字体")
-                                    Field(search, Modifier.weight(1f))
+                                SettingRow("搜索系统字体", "") {
+                                    Field(search, Modifier.width(SettingWidth))
                                 }
                                 Box(Modifier.height(146.dp).fillMaxWidth().controlSurface(Surface, outline = Line).padding(3.dp)) {
                                     if (filtered.isEmpty()) Label("没有匹配的字体", Modifier.padding(8.dp), Muted)
@@ -495,7 +491,7 @@ internal fun SettingsWindow(ws: Workspace) {
                                                 .choiceSurface(interaction, selected, Selected)
                                                 .selectable(selected, interaction, indication = null) { draft = draft.copy(font = name) }
                                                 .padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
-                                                Label(name, color = if (selected) Accent else InkColor, bold = selected)
+                                                SettingText(name, color = if (selected) Accent else InkColor, bold = selected)
                                             }
                                         }
                                     }
@@ -503,30 +499,34 @@ internal fun SettingsWindow(ws: Workspace) {
                                 }
                             }
                             if (showSize) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Label(draft.font, Modifier.weight(1f), bold = true)
-                                    Label("字号")
-                                    IconButton("minus", "减小字号") { setSize(preview - 1) }
-                                    Field(sizeInput, Modifier.width(52.dp), submit = ::save)
-                                    IconButton("plus", "增大字号") { setSize(preview + 1) }
-                                    Label("$MIN_SIZE – $MAX_SIZE", color = Muted)
+                                SettingRow(uiText("字号"), "${draft.font}  ·  $MIN_SIZE – $MAX_SIZE") {
+                                    Row(Modifier.width(SettingWidth), verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        IconButton("minus", "减小字号") { setSize(preview - 1) }
+                                        Field(sizeInput, Modifier.weight(1f), submit = ::save)
+                                        IconButton("plus", "增大字号") { setSize(preview + 1) }
+                                    }
                                 }
                             }
                             if (showFont || showSize) {
-                                Label("预览", color = Muted)
+                                Label("预览", Modifier.padding(start = 6.dp), color = Muted)
                                 FontPreview(draft.font, preview, draft.wrap, Modifier.fillMaxWidth().height(110.dp))
                             }
                             if (showThemes) {
-                                ButtonText(uiText("导入 VS Code 配色主题…"), active = true) { themePicker = true }
+                                Row(Modifier.align(Alignment.End).padding(end = 6.dp)) {
+                                    ButtonText(uiText("导入 VS Code 配色主题…"), active = true) { themePicker = true }
+                                }
                             }
                             if (showServer) {
-                                ButtonText(uiText("服务器命令和高级参数…"), active = true) {
-                                    val path = LanguageServers.config
-                                    val initial = runCatching {
-                                        if (java.nio.file.Files.exists(path)) java.nio.file.Files.readString(path).removePrefix("\uFEFF") else "{}"
+                                Row(Modifier.align(Alignment.End).padding(end = 6.dp)) {
+                                    ButtonText(uiText("服务器命令和高级参数…"), active = true) {
+                                        val path = LanguageServers.config
+                                        val initial = runCatching {
+                                            if (java.nio.file.Files.exists(path)) java.nio.file.Files.readString(path).removePrefix("\uFEFF") else "{}"
+                                        }
+                                        initial.onSuccess { ws.prompt = com.helloluckyhuang.mytextediter.app.Prompt.Configure(true, it) }
+                                            .onFailure { error = it.message.orEmpty() }
                                     }
-                                    initial.onSuccess { ws.prompt = com.helloluckyhuang.mytextediter.app.Prompt.Configure(true, it) }
-                                        .onFailure { error = it.message.orEmpty() }
                                 }
                             }
                             val sections = (entries.map { it.page to it.section } + visible.map { it.page to it.section }).distinct()
@@ -541,8 +541,7 @@ internal fun SettingsWindow(ws: Workspace) {
                                         draft = draft.change(entry.id, next)
                                         if (entry.id == "spaces") draft = draft.copy(showWhitespace = next == "始终")
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Label(uiText(entry.title), Modifier.width(156.dp))
+                                    SettingRow(uiText(entry.title), entry.hint) {
                                         if (entry.values.isEmpty()) {
                                             val input = rememberTextFieldState(value)
                                             LaunchedEffect(input) {
@@ -550,19 +549,15 @@ internal fun SettingsWindow(ws: Workspace) {
                                                     if (text != entry.read(draft)) update(text)
                                                 }
                                             }
-                                            Field(input, Modifier.weight(1f))
-                                        } else Box {
-                                            var open by remember { mutableStateOf(false) }
-                                            ButtonText("${uiText(value)}  ▾", active = true) { open = true }
-                                            if (open) CommandPopup(
-                                                androidx.compose.ui.unit.IntOffset(0, with(androidx.compose.ui.platform.LocalDensity.current) { 28.dp.roundToPx() }),
-                                                (entry.values + if (entry.id == "light" || entry.id == "dark")
-                                                    draft.extra.keys.filter { it.startsWith("theme.${entry.id}.") }.map { it.substringAfter("theme.${entry.id}.") }
-                                                else emptyList()).map { v -> Command(uiText(v), if (v == value) "✓" else "") { update(v) } }
-                                            ) { open = false }
+                                            Field(input, Modifier.width(SettingWidth))
+                                        } else {
+                                            val prefix = "theme.${entry.id}."
+                                            val themes = if (entry.id == "light" || entry.id == "dark")
+                                                draft.extra.keys.filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }
+                                            else emptyList()
+                                            SettingDropdown(value, entry.values + themes, ::update)
                                         }
                                     }
-                                    if (entry.hint.isNotEmpty()) Label(entry.hint, color = Muted)
                                 }
                             }
                         }
@@ -582,7 +577,7 @@ internal fun SettingsWindow(ws: Workspace) {
                     search.setTextAndPlaceCursorAtEnd("")
                     if (query.isEmpty()) scope.launch { list.scrollToItem(fonts.indexOf(DEFAULT_FONT).coerceAtLeast(0)) }
                 }
-                Label(if (!valid) "字号请输入 $MIN_SIZE 到 $MAX_SIZE 的整数" else error, Modifier.weight(1f), Syntax.ERROR)
+                SettingText(if (!valid) "字号请输入 $MIN_SIZE 到 $MAX_SIZE 的整数" else error, Modifier.weight(1f), Syntax.ERROR, active = true)
                 ButtonText(uiText("取消"), onClick = ::close)
                 ButtonText(if (saving) "保存中…" else uiText("确定"), primary = true, onClick = ::save)
             }
@@ -598,25 +593,6 @@ private fun FontPreview(font: String, sizeSp: Int, wrap: Boolean, modifier: Modi
             val paragraph = layout.paragraph(text, if (wrap) size.width else 100000f)
             try { drawIntoCanvas { paragraph.paint(it.skiaCanvas, 0f, 0f) } }
             finally { paragraph.close() }
-        }
-    }
-}
-@Composable
-private fun Check(label: String, description: String, checked: Boolean, change: (Boolean) -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    Row(Modifier.fillMaxWidth().choiceSurface(interaction)
-        .toggleable(checked, interaction, indication = null, role = Role.Checkbox, onValueChange = change)
-        .padding(horizontal = 6.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        Canvas(Modifier.padding(top = 2.dp).size(15.dp).controlSurface(if (checked) Accent else Surface, CompactShape, Accent)) {
-            if (checked) {
-                val u = this.size.width / 15
-                drawLine(Color.White, Offset(3*u, 7*u), Offset(6*u, 10*u), 1.8f*u)
-                drawLine(Color.White, Offset(6*u, 10*u), Offset(12*u, 4*u), 1.8f*u)
-            }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Label(label)
-            Label(description, color = Muted)
         }
     }
 }
