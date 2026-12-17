@@ -32,7 +32,8 @@ private fun List<MenuItem>.next(index: Int, step: Int): Int {
 }
 
 @Composable
-internal fun MainMenuPopup(offset: Int, items: List<MenuItem>, switch: (Int) -> Unit, width: Dp = 285.dp, dismiss: () -> Unit) {
+internal fun MainMenuPopup(offset: Int, items: List<MenuItem>, switch: (Int) -> Unit, width: Dp = 285.dp,
+                           alignment: Alignment = Alignment.TopStart, dismiss: () -> Unit) {
     var index by remember { mutableIntStateOf(-1) }
     var expanded by remember { mutableIntStateOf(-1) }
     var child by remember { mutableIntStateOf(-1) }
@@ -46,7 +47,7 @@ internal fun MainMenuPopup(offset: Int, items: List<MenuItem>, switch: (Int) -> 
         if (item.children.isEmpty()) choose(item)
         else { expanded = i; child = item.children.next(-1, 1) }
     }
-    Popup(alignment = Alignment.TopStart, offset = IntOffset(0, offset), onDismissRequest = dismiss,
+    Popup(alignment = alignment, offset = IntOffset(0, offset), onDismissRequest = dismiss,
         properties = PopupProperties(focusable = true), onPreviewKeyEvent = {
             if (it.type != KeyEventType.KeyDown) false else when (it.key) {
                 Key.DirectionDown, Key.DirectionUp -> {

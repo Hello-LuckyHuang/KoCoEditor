@@ -144,7 +144,19 @@ internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
         }
         if (bottom) {
             IconButton("plus", "新建 PowerShell") { ws.terminal.open() }
-            ButtonText("CMD") { ws.terminal.open(shell = Shell.Cmd) }
+            Box {
+                var expanded by remember { mutableStateOf(false) }
+                IconButton("chevron-down", "选择终端类型", active = expanded) { expanded = !expanded }
+                if (expanded) {
+                    val offset = with(LocalDensity.current) { 29.dp.roundToPx() }
+                    val choices = Shell.entries.map { shell ->
+                        MenuItem(shell.label) { ws.terminal.open(shell = shell) }
+                    }
+                    MainMenuPopup(offset, choices, switch = {}, width = 168.dp, alignment = Alignment.TopEnd) {
+                        expanded = false
+                    }
+                }
+            }
             IconButton("minus", "收起下边栏，保留标签", onClick = ws.terminal::toggle)
         } else {
             if (active is Editor) IconButton("split-editor", "向右拆分  Ctrl+\\") {

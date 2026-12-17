@@ -54,13 +54,31 @@ class TerminalSessionTest {
             runBlocking {
                 session.display(true)
                 session.resize(120, 14)
-                session.await("prompt") { lines().any { it.endsWith(">") } }
+                if (shell == Shell.GitBash) {
+                    session.write("echo BASH_READY\r")
+                    session.await("git bash prompt") { "BASH_READY" in lines() }
+                } else session.await("prompt") { lines().any { it.endsWith(">") } }
                 session.test(dir)
             }
         } finally {
             session.close()
             runBlocking { session.await("session shutdown") { ended } }
             Files.deleteIfExists(dir)
+        }
+    }
+
+    @Test fun gitBashInProjectDirectory() {
+        org.junit.Assume.assumeTrue(gitBashPath() != null)
+        checkShell(Shell.GitBash) { dir ->
+            write("pwd -W\r")
+            await("bash directory") { lines().any { it.equals(dir.toString().replace('\\', '/'), true) } }
+            write("git --version\r")
+            await("git on path") { lines().any { it.startsWith("git version ") } }
+            write("echo 中文输入_42\r")
+            await("bash unicode") { "中文输入_42" in lines() }
+            write("exit 0\r")
+            await("bash exit") { ended }
+            assertEquals("已退出 · 0", status)
         }
     }
 

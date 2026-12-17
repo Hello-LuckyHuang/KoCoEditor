@@ -199,6 +199,7 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
             item("切换终端", "Ctrl+`", checked = ws.terminal.visible, action = ws.terminal::toggle)
             item("新建终端", "Ctrl+Shift+`") { ws.terminal.open() }
             item("新建 CMD 终端") { ws.terminal.open(shell = com.helloluckyhuang.mytextediter.terminal.Shell.Cmd) }
+            item("新建 Git Bash 终端") { ws.terminal.open(shell = com.helloluckyhuang.mytextediter.terminal.Shell.GitBash) }
             item("在当前文件目录打开终端", enabled = path != null) { ws.terminal.open(path?.parent) }
             section()
             item("结束当前终端", enabled = ws.terminal.current != null) { ws.terminal.current?.let(ws.terminal::kill) }

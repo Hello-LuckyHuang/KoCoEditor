@@ -17,9 +17,38 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.select
 
-internal enum class Shell(val label: String, val args: List<String>) {
-    PowerShell("PowerShell", listOf("WindowsPowerShell\\v1.0\\powershell.exe", "-NoLogo")),
-    Cmd("CMD", listOf("cmd.exe", "/d"))
+internal enum class Shell(val label: String) {
+    PowerShell("PowerShell"), Cmd("CMD"), GitBash("Git Bash");
+
+    fun command(): Array<String> {
+        val system = Path.of(System.getenv("SystemRoot"), "System32")
+        return when (this) {
+            PowerShell -> arrayOf(system.resolve("WindowsPowerShell\\v1.0\\powershell.exe").toString(), "-NoLogo")
+            Cmd -> arrayOf(system.resolve("cmd.exe").toString(), "/d")
+            GitBash -> arrayOf((gitBashPath() ?: error("未找到 Git Bash，请安装 Git for Windows 并将 Git 加入 PATH")).toString(),
+                "--login", "-i")
+        }
+    }
+}
+
+// Use the Git for Windows console executable, never git-bash.exe (which opens mintty)
+// or a standalone bash.exe from WSL. Lookup runs only when opening Git Bash.
+internal fun gitBashPath(): Path? {
+    val roots = sequence {
+        for (entry in System.getenv("PATH").orEmpty().split(';')) {
+            val dir = runCatching { Path.of(entry.trim().trim('"')) }.getOrNull() ?: continue
+            if (!dir.isAbsolute || !Files.isRegularFile(dir.resolve("git.exe"))) continue
+            val parent = dir.parent ?: continue
+            yield(parent)
+            parent.parent?.let { yield(it) }
+        }
+        System.getenv("ProgramFiles")?.let { yield(Path.of(it, "Git")) }
+        System.getenv("ProgramFiles(x86)")?.let { yield(Path.of(it, "Git")) }
+        System.getenv("LOCALAPPDATA")?.let { yield(Path.of(it, "Programs", "Git")) }
+    }
+    return roots.distinct().firstOrNull {
+        Files.isRegularFile(it.resolve("bin/bash.exe")) && Files.isRegularFile(it.resolve("cmd/git.exe"))
+    }?.resolve("bin/bash.exe")
 }
 
 internal class Screen(val lines: List<TerminalLine>, val x: Int, val y: Int, val history: Int, val back: Int)
@@ -71,9 +100,14 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
                 val size = sizes.receive()
                 val folder = if (Files.isRegularFile(directory)) directory.toAbsolutePath().parent else directory
                 require(folder != null && Files.isDirectory(folder)) { "终端工作目录不存在" }
-                val exe = Path.of(System.getenv("SystemRoot"), "System32", shell.args.first())
-                val pty = PtyProcessBuilder().setCommand((listOf(exe.toString()) + shell.args.drop(1)).toTypedArray())
-                    .setDirectory(folder.toString()).setEnvironment(System.getenv() + ("TERM" to "xterm-256color"))
+                val environment = System.getenv().toMutableMap()
+                environment["TERM"] = "xterm-256color"
+                if (shell == Shell.GitBash) {
+                    environment["CHERE_INVOKING"] = "1"
+                    environment["MSYSTEM"] = "MINGW64"
+                }
+                val pty = PtyProcessBuilder().setCommand(shell.command())
+                    .setDirectory(folder.toString()).setEnvironment(environment)
                     .setUseWinConPty(true).setInitialColumns(size.columns).setInitialRows(size.rows).start()
                 process = pty
                 ensureActive()
