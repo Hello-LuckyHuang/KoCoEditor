@@ -30,8 +30,9 @@ internal fun EditorSettings.editorColors(isDark: Boolean): List<Int> {
     return remember(isDark, custom) {
         val defaults = themeDefaults(isDark)
         val hex = Regex("#[0-9A-Fa-f]{6}")
-        val values = custom?.split(",")?.takeIf { it.size == defaults.size && it.all(hex::matches) }
-        (values ?: defaults).map { 0xFF000000.toInt() or it.drop(1).toInt(16) }
+        val values = custom?.split(",")?.takeIf { (it.size == 15 || it.size == defaults.size) && it.all(hex::matches) }
+        // Older imports end at editorBracketMatch.background.
+        (if (values == null) defaults else values + defaults.drop(values.size)).map { 0xFF000000.toInt() or it.drop(1).toInt(16) }
     }
 }
 
@@ -110,7 +111,8 @@ internal fun readTheme(path: Path): ThemeDraft {
     tokens.forEach { (index, value) -> result[2 + index] = value.rgb(result[0]) }
     val keys = listOf("editor.selectionBackground", "editor.lineHighlightBackground", "editorGutter.background",
         "editorLineNumber.foreground", "editorCursor.foreground", "editorIndentGuide.background1",
-        "editorIndentGuide.activeBackground1", "editorStickyScroll.background", "editorBracketMatch.background")
+        "editorIndentGuide.activeBackground1", "editorStickyScroll.background", "editorBracketMatch.background",
+        "editor.wordHighlightBackground", "editor.selectionHighlightBackground", "editor.wordHighlightStrongBackground")
     keys.forEachIndexed { i, key ->
         val fallback = when (i) { 2, 7 -> result[0]; 4 -> result[1]; else -> result[6 + i] }
         result[6 + i] = colors[key]?.rgb(result[0]) ?: fallback
@@ -119,10 +121,12 @@ internal fun readTheme(path: Path): ThemeDraft {
 }
 
 internal fun themeDefaults(dark: Boolean) = if (dark)
-    listOf("#1E2024", "#DADFE6", "#C497F5", "#9FCA8A", "#809388", "#EDAE73", "#355577", "#2B3037",
-        "#24272C", "#98A9B8", "#EBF5FF", "#42444A", "#8D9299", "#292D33", "#246158")
+    listOf("#1E2024", "#DADFE6", "#C497F5", "#9FCA8A", "#809388", "#EDAE73", "#304D6B", "#2B3037",
+        "#24272C", "#98A9B8", "#EBF5FF", "#42444A", "#8D9299", "#292D33", "#244B46",
+        "#2B4054", "#514429", "#503745")
 else listOf("#FFFFFF", "#203241", "#7139A6", "#08704E", "#607D68", "#A74C00", "#BADDF8", "#F7FAFC",
-    "#F4F7F9", "#71828E", "#07384B", "#DDDDDD", "#898989", "#F0F6F7", "#92DFCB")
+    "#F4F7F9", "#71828E", "#07384B", "#DDDDDD", "#898989", "#F0F6F7", "#92DFCB",
+    "#D2EAF8", "#FFE5A8", "#FFE0AE")
 
 @Composable
 internal fun ThemePreview(theme: ThemeDraft, draft: EditorSettings, dismiss: () -> Unit, apply: (EditorSettings) -> Unit) {

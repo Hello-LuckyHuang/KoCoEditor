@@ -3,6 +3,8 @@ package com.helloluckyhuang.mytextediter.app
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.toArgb
 import com.helloluckyhuang.mytextediter.editor.Mark
+import com.helloluckyhuang.mytextediter.editor.analysis.OccurrenceKind
+import com.helloluckyhuang.mytextediter.editor.analysis.SymbolRange
 import com.helloluckyhuang.mytextediter.language.lsp.Answer
 import com.helloluckyhuang.mytextediter.language.lsp.Feature
 import com.helloluckyhuang.mytextediter.language.lsp.LanguageSnapshot
@@ -87,7 +89,7 @@ internal class CodeSupport(
         badge = if (items.isEmpty()) "LSP 就绪" else "LSP · ${items.size} 个问题"
     }
 
-    suspend fun highlights(snap: LanguageSnapshot, at: Long): List<Mark> {
+    suspend fun highlights(snap: LanguageSnapshot, at: Long): List<SymbolRange> {
         if (closed || failed || snapshot !== snap) return emptyList()
         val items = session.highlights(snap.symbolPosition(at), revision).await()
         if (closed || failed || snapshot !== snap) return emptyList()
@@ -97,7 +99,7 @@ internal class CodeSupport(
                 val start = snap.byteAt(range.start)
                 val end = snap.byteAt(range.end)
                 if (end <= start) return@mapNotNull null
-                Mark(start, end, if (item.kind == DocumentHighlightKind.Write) 0xFFFFE0AE.toInt() else 0xFFCDE9F7.toInt())
+                SymbolRange(start, end, if (item.kind == DocumentHighlightKind.Write) OccurrenceKind.Write else OccurrenceKind.Word)
             }.sortedBy { it.start }
         }
     }

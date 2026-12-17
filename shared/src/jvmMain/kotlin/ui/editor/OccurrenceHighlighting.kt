@@ -3,7 +3,7 @@ package com.helloluckyhuang.mytextediter.ui.editor
 import androidx.compose.runtime.*
 import com.helloluckyhuang.mytextediter.app.CodeSupport
 import com.helloluckyhuang.mytextediter.editor.DocumentState
-import com.helloluckyhuang.mytextediter.editor.Mark
+import com.helloluckyhuang.mytextediter.editor.analysis.SymbolRange
 import com.helloluckyhuang.mytextediter.editor.analysis.Occurrences
 import com.helloluckyhuang.mytextediter.editor.analysis.localMatches
 import com.helloluckyhuang.mytextediter.editor.analysis.semanticMatches
@@ -52,7 +52,7 @@ internal fun rememberOccurrences(doc: DocumentState, code: CodeSupport?, setting
     }
     val text = needle ?: return result
     val snap = code?.snapshot?.takeIf { word && it.file === file && !code.failed }
-    var marks by remember(result, snap) { mutableStateOf(emptyList<Mark>()) }
+    var marks by remember(result, snap) { mutableStateOf(emptyList<SymbolRange>()) }
     if (snap != null) LaunchedEffect(result, snap) {
         delay(100)
         marks = code.highlights(snap, from)

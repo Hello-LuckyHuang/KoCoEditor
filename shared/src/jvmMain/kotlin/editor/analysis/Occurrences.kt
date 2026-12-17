@@ -1,6 +1,5 @@
 package com.helloluckyhuang.mytextediter.editor.analysis
 
-import com.helloluckyhuang.mytextediter.editor.Mark
 import com.helloluckyhuang.mytextediter.text.Page
 import com.helloluckyhuang.mytextediter.text.Row
 import com.helloluckyhuang.mytextediter.text.column
@@ -8,14 +7,17 @@ import com.helloluckyhuang.mytextediter.text.wordPart
 import kotlinx.coroutines.*
 import java.nio.charset.Charset
 
+internal enum class OccurrenceKind { Word, Selection, Write }
+internal data class SymbolRange(val start: Long, val end: Long, val kind: OccurrenceKind)
+
 internal class Occurrences(val source: Page) {
-    class Span(val from: Int, val to: Int, val color: Int)
+    class Span(val from: Int, val to: Int, val kind: OccurrenceKind)
     val rows = arrayOfNulls<MutableList<Span>>(source.rows.size)
 
-    fun add(i: Int, from: Int, to: Int, color: Int) {
+    fun add(i: Int, from: Int, to: Int, kind: OccurrenceKind) {
         if (from >= to) return
         val list = rows[i] ?: ArrayList<Span>().also { rows[i] = it }
-        list.add(Span(from, to, color))
+        list.add(Span(from, to, kind))
     }
 }
 
@@ -42,7 +44,7 @@ internal suspend fun localMatches(source: Page, needle: String, word: Boolean): 
             if (row.delimiter.isNotEmpty()) append('\n')
         }
     }
-    val color = if (word) 0xFFD2EAF8.toInt() else 0xFFFFE5A8.toInt()
+    val kind = if (word) OccurrenceKind.Word else OccurrenceKind.Selection
     var pos = 0
     var i = 0
     while (pos < text.length) {
@@ -57,14 +59,14 @@ internal suspend fun localMatches(source: Page, needle: String, word: Boolean): 
         var j = i
         while (j < offsets.size && offsets[j] < end) {
             val a = offsets[j]
-            result.add(j, maxOf(0, start - a), minOf(source.rows[j].text.length, end - a), color)
+            result.add(j, maxOf(0, start - a), minOf(source.rows[j].text.length, end - a), kind)
             j++
         }
     }
     return result
 }
 
-internal fun semanticMatches(source: Page, marks: List<Mark>, codec: Charset): Occurrences {
+internal fun semanticMatches(source: Page, marks: List<SymbolRange>, codec: Charset): Occurrences {
     val result = Occurrences(source)
     for (mark in marks) {
         if (mark.start >= source.rows.last().end) break
@@ -73,7 +75,7 @@ internal fun semanticMatches(source: Page, marks: List<Mark>, codec: Charset): O
         while (i < source.rows.size) {
             val row = source.rows[i]
             if (row.offset >= mark.end) break
-            if (row.end > mark.start) result.add(i, row.column(mark.start, codec), row.column(mark.end, codec), mark.color)
+            if (row.end > mark.start) result.add(i, row.column(mark.start, codec), row.column(mark.end, codec), mark.kind)
             i++
         }
     }

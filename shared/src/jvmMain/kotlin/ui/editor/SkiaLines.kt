@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import com.helloluckyhuang.mytextediter.editor.analysis.BracketGuides
 import com.helloluckyhuang.mytextediter.editor.analysis.IndentGuides
+import com.helloluckyhuang.mytextediter.editor.analysis.OccurrenceKind
 import com.helloluckyhuang.mytextediter.editor.analysis.Occurrences
 import com.helloluckyhuang.mytextediter.editor.DocumentState
 import com.helloluckyhuang.mytextediter.editor.layout.applyTypography
@@ -46,6 +47,12 @@ internal class SkiaLines(
     private val dark = Palette.dark
     private val normal = theme.getOrNull(1) ?: 0xFF203241.toInt()
     private fun tone(light: Int, night: Long) = if (dark) night.toInt() else light
+    private fun occurrenceColor(kind: OccurrenceKind) = when (kind) {
+        OccurrenceKind.Word -> theme.getOrNull(15) ?: tone(0xFFD2EAF8.toInt(), 0xFF2B4054)
+        OccurrenceKind.Selection -> theme.getOrNull(16) ?: tone(0xFFFFE5A8.toInt(), 0xFF514429)
+        OccurrenceKind.Write -> theme.getOrNull(17) ?: tone(0xFFFFE0AE.toInt(), 0xFF503745)
+    }
+
     private fun style(ink: Int, px: Float = size) = styles.getOrPut(ink to px) {
         TextStyle().apply {
             fontFamilies = if (px == size) families else fontFallbacks(DEFAULT_FONT)
@@ -284,7 +291,7 @@ internal class SkiaLines(
                 canvas.drawRRect(RRect.makeXYWH(x - half, y - half, half * 2, half * 2, 4 * unit), paint)
             }
         }
-        paint.color = if (hovered) 0xFF006BB3.toInt() else tone(0xFF456478.toInt(), 0xFF98A9B8)
+        paint.color = if (hovered) tone(0xFF006BB3.toInt(), 0xFF80C7FF) else tone(0xFF456478.toInt(), 0xFF98A9B8)
         paint.strokeWidth = 2f * unit
         canvas.save()
         canvas.translate(x, y)
@@ -426,7 +433,7 @@ internal class SkiaLines(
                         if (b <= leftColumn) continue
                         for (box in paragraph.getRectsForRange(a, b, RectHeightMode.MAX, RectWidthMode.TIGHT)) {
                             val rect = box.rect
-                            fill(origin + rect.left, y + density, rect.right - rect.left, h - 2 * density, span.color)
+                            fill(origin + rect.left, y + density, rect.right - rect.left, h - 2 * density, occurrenceColor(span.kind))
                         }
                     }
                 }
@@ -436,7 +443,7 @@ internal class SkiaLines(
                 if (range.start == range.end || range.end <= row.offset) continue
                 val from = x(range.start)
                 val to = x(range.end) + if (range.end >= row.end && row.delimiter.isNotEmpty()) cell else 0
-                fill(from, y, max(1f, to - from), h, (theme.getOrNull(6) ?: tone(0xFFBADDF8.toInt(), 0xFF355577)))
+                fill(from, y, max(1f, to - from), h, (theme.getOrNull(6) ?: tone(0xFFBADDF8.toInt(), 0xFF304D6B)))
             }
             if (doc.start < doc.end && row.offset < doc.end && row.end > doc.start) {
                 val from = x(doc.start)
@@ -475,7 +482,7 @@ internal class SkiaLines(
             fun highlight(pos: Long) {
                 if (pos < row.offset || pos >= row.end) return
                 val a = x(pos)
-                fill(a, y + density, max(density, x(pos + doc.unitBytes) - a), h - 2*density, (theme.getOrNull(14) ?: tone(0xFF92DFCB.toInt(), 0xFF246158)))
+                fill(a, y + density, max(density, x(pos + doc.unitBytes) - a), h - 2*density, (theme.getOrNull(14) ?: tone(0xFF92DFCB.toInt(), 0xFF244B46)))
             }
             if (match != null && doc.start == doc.end && settings.highlightPair) {
                 highlight(match.first)
@@ -546,7 +553,7 @@ internal class SkiaLines(
             }
             fun caret(px: Float) {
                 when (settings.caretStyle) {
-                    "方块" -> fill(px, y + density, cell.toFloat(), h - 2*density, 0x7907384B)
+                    "方块" -> fill(px, y + density, cell.toFloat(), h - 2*density, tone(0x7907384B, 0x55EBF5FF))
                     "下划线" -> fill(px, y + h - 3*density, cell.toFloat(), 2*density, (theme.getOrNull(10) ?: tone(0xFF07384B.toInt(), 0xFFEBF5FF)))
                     else -> fill(px, y + 2*density, max(1f, 1.5f*density), h - 4*density, (theme.getOrNull(10) ?: tone(0xFF07384B.toInt(), 0xFFEBF5FF)))
                 }
