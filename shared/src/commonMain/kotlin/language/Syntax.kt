@@ -41,21 +41,27 @@ internal class Syntax(val language: String, terms: List<String> = emptyList()) {
             var color: Color? = null
             if (block == null) {
                 val open = when {
-                    slash && s.startsWith("/*", i) -> "*/"
+                    (slash || language == "sql") && s.startsWith("/*", i) -> "*/"
+                    language == "powershell" && s.startsWith("<#", i) -> "#>"
+                    language == "lua" && s.startsWith("--[[", i) -> "]]"
+                    language in templates && ch == 96.toChar() -> "`"
                     markup && s.startsWith("<!--", i) -> "-->"
                     language in tripleQuoted && s.startsWith("\"\"\"", i) -> "\"\"\""
                     language == "python" && s.startsWith("'''", i) -> "'''"
                     else -> null
                 }
                 if (open != null) {
-                    i += if (open == "-->") 4 else open.length
+                    i += if (open == "-->" || open == "]]") 4 else open.length
                     block = open
                 }
             }
             when {
                 block != null -> {
-                    val close = s.indexOf(block, i)
-                    color = if (block == "*/" || block == "-->") COMMENT else STRING
+                    var close = s.indexOf(block, i)
+                    if (block == "`" && language != "go") {
+                        while (close >= 0 && s.escapedAt(close)) close = s.indexOf(block, close + 1)
+                    }
+                    color = if (block in commentEnds) COMMENT else STRING
                     if (close < 0) i = s.length else {
                         i = close + block.length
                         block = null
@@ -132,6 +138,8 @@ internal class Syntax(val language: String, terms: List<String> = emptyList()) {
     }
 
     companion object {
+        private val templates = setOf("javascript", "javascriptreact", "typescript", "typescriptreact", "go")
+        private val commentEnds = setOf("*/", "-->", "]]", "#>")
         private val tripleQuoted = setOf("kotlin", "python", "java", "swift", "dart")
         val KEYWORD = Color(0xFF7139A6)
         val KEY = Color(0xFF005FA4)

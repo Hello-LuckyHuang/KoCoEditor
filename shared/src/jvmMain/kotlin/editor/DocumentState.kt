@@ -1,8 +1,11 @@
 package com.helloluckyhuang.mytextediter.editor
 
+import com.helloluckyhuang.mytextediter.editor.analysis.atBody
+import com.helloluckyhuang.mytextediter.editor.analysis.hiding
 import androidx.compose.runtime.*
 import androidx.compose.ui.input.key.Key
 import com.helloluckyhuang.mytextediter.editor.analysis.Block
+import com.helloluckyhuang.mytextediter.editor.analysis.FoldKind
 import com.helloluckyhuang.mytextediter.editor.analysis.BracketGuides
 import com.helloluckyhuang.mytextediter.editor.analysis.CodeStructure
 import com.helloluckyhuang.mytextediter.editor.analysis.EditedWord
@@ -140,6 +143,9 @@ internal class DocumentState(
     private var stopped = false
     var featuresReady by mutableStateOf(false)
         private set
+    private var foldIndex by mutableStateOf<CodeStructure?>(null)
+    private var foldJob: Job? = null
+    private val foldTree get() = foldIndex ?: structure
     private var structure by mutableStateOf<CodeStructure?>(null)
     // Keep all collapsed headers in document order. Only outermost ranges
     // participate in paging, line numbering and hit testing.
@@ -179,6 +185,13 @@ internal class DocumentState(
         val collapsed = folds
         val entire = snapshot.size <= FULL_ANALYSIS_LIMIT
         if (entire && analyzed === snapshot) return
+        if (analyzed !== snapshot) {
+            foldJob?.cancel()
+            foldIndex = null
+            foldJob = null
+            // Keep the cheap viewport analysis independent of the cross-page index.
+            if (!entire && snapshot.size <= 32L * 1024 * 1024) indexFolds(snapshot, language, source, true)
+        }
         analysis?.cancel()
         analyzed = snapshot
         structure = null
@@ -198,6 +211,32 @@ internal class DocumentState(
                     pendingPaint = null
                 }
             }
+        }
+    }
+
+    fun supplementFolds(snapshot: TextFile, extra: List<Pair<Block, Int>>) {
+        if (snapshot !== file || stopped || snapshot.size > FULL_ANALYSIS_LIMIT) return
+        val job = analysis ?: return
+        foldJob?.cancel()
+        foldJob = scope.launch {
+            job.join()
+            val local = structure ?: return@launch
+            val combined = if (extra.isEmpty()) null else withContext(Dispatchers.Default) { local.supplemented(extra) }
+            if (file === snapshot && analysis === job && !stopped) foldIndex = combined
+        }
+    }
+
+    private fun indexFolds(snapshot: TextFile, language: String, source: Page, deferred: Boolean) {
+        foldJob = scope.launch {
+            if (deferred) delay(650)
+            try {
+                val tree = withContext(Dispatchers.IO) {
+                    CodeStructure.scan(snapshot, source, true, emptyList(), language) { ensureActive() }
+                }
+                if (file === snapshot && languageId == language && !stopped) foldIndex = tree
+            } catch (e: CancellationException) { throw e }
+            catch (_: java.io.IOException) { if (!deferred) report("无法读取折叠范围") }
+            catch (_: IllegalStateException) { if (!deferred) report("文件已改变，无法读取折叠范围") }
         }
     }
 
@@ -226,16 +265,24 @@ internal class DocumentState(
     fun finishFold() { foldMotion = null }
 
     // A published analysis snapshot is immutable. Search only already indexed scopes.
-    val indexedScopes get() = structure?.blocks?.values.orEmpty()
+    val indexedScopes get() = foldTree?.blocks?.values.orEmpty()
 
-    fun blockAt(at: Long) = folds.firstOrNull { it.header == at } ?: structure?.blocks?.get(at)
+    private fun collapsedAt(at: Long) = folds.getOrNull(folds.binarySearchBy(at) { it.header })
+
+    fun blockAt(at: Long) = collapsedAt(at) ?: foldTree?.blocks?.get(at) ?: structure?.blocks?.get(at)
     fun toggleFold(clickedHeader: Long? = null): Unit = enqueue {
-        val job = analysis
-        if (clickedHeader != null && pendingArrow(clickedHeader) && job?.isActive == true) {
+        if (clickedHeader == null && file.size > FULL_ANALYSIS_LIMIT && foldIndex == null &&
+            foldJob?.isActive != true && structure?.blocks?.get(sourcePage.rows[sourcePage.index(caret)].offset) == null &&
+            structure?.enclosing(caret, 1).isNullOrEmpty()) {
+            indexFolds(file, languageId, sourcePage, false)
+        }
+        val job = if (clickedHeader == null && foldIndex == null && foldJob?.isActive == true) foldJob else analysis
+        if ((clickedHeader == null || pendingArrow(clickedHeader)) && job?.isActive == true) {
             val snapshot = file
             scope.launch {
                 job.join()
-                if (file === snapshot && analysis === job && !loadingEdit) toggleFold(clickedHeader)
+                if (file === snapshot && !loadingEdit && (analysis === job || foldJob === job && foldIndex != null))
+                    toggleFold(clickedHeader)
             }
             return@enqueue
         }
@@ -245,7 +292,7 @@ internal class DocumentState(
             blockAt(clickedHeader) ?: return@enqueue
         } else {
             val header = if (loaded(caret)) sourcePage.rows[sourcePage.index(caret)].offset else caret
-            blockAt(header) ?: structure?.enclosing(caret, 1)?.lastOrNull()
+            blockAt(header) ?: foldTree?.enclosing(caret, 1)?.lastOrNull()
                 ?: return@enqueue report("当前位置没有可折叠的作用域")
         }
         val before = FoldView(page, sourcePage, folds, firstLine, top, pixelOffset)
@@ -262,6 +309,80 @@ internal class DocumentState(
             desiredX = null
         }
         readCaret(block.header, next, FoldMotion(block, before, expanding), keepViewport)
+    }
+
+    fun foldSelection() = enqueue {
+        val from = start
+        val until = end
+        if (from == until) return@enqueue report("请先选择至少两行文本")
+        readForEdit({ snapshot ->
+            val context = currentCoroutineContext()
+            val check = { context.ensureActive() }
+            fun bounds(at: Long): Pair<Long, Long> {
+                val page = snapshot.page(at, 3)
+                return snapshot.lineBounds(page.rows[page.index(at)], check)
+            }
+            val (header, body) = bounds(from)
+            // A selection ending at column zero excludes that line.
+            val (last, stop) = bounds((until - unitBytes).coerceAtLeast(from))
+            if (last <= header || stop <= body) null else {
+                val count = snapshot.lineAtRow(last, check) - snapshot.lineAtRow(header, check)
+                Block(header, body, stop, count.toInt(), "选定范围")
+            }
+        }) { block ->
+            if (block == null) return@readForEdit report("请先选择至少两行文本")
+            val keep = foldState.all.filter { old ->
+                old.end <= block.header || old.header >= block.end ||
+                    old.header > block.header && old.end <= block.end ||
+                    old.header < block.header && old.end >= block.end
+            }
+            secondary = emptyList()
+            caret = block.header
+            mark = caret
+            upstream = false
+            desiredX = null
+            readCaret(caret, FoldState((keep + block).sortedBy { it.header }))
+        }
+    }
+
+    fun foldRanges(kind: FoldKind? = null, level: Int = 0, recursive: Boolean = false, expand: Boolean = false) {
+        val snapshot = file
+        val language = languageId
+        if (snapshot.size > FULL_ANALYSIS_LIMIT && foldIndex == null && foldJob?.isActive != true)
+            indexFolds(snapshot, language, sourcePage, false)
+        val job = if (snapshot.size > FULL_ANALYSIS_LIMIT) foldJob else analysis
+        scope.launch {
+            job?.join()
+            enqueue {
+                if (stopped || file !== snapshot || languageId != language) return@enqueue
+                val tree = foldTree ?: return@enqueue report("折叠范围尚未就绪")
+                val root = if (recursive) {
+                    val at = if (loaded(caret)) sourcePage.rows[sourcePage.index(caret)].offset else caret
+                    blockAt(at) ?: tree.enclosing(caret, 1).lastOrNull()
+                        ?: return@enqueue report("当前位置没有可折叠的作用域")
+                } else null
+                fun matches(block: Block) = (kind == null || block.kind == kind) &&
+                    (level == 0 || tree.level(block) == level) &&
+                    (root == null || block.header >= root.header && block.end <= root.end)
+                val previous = foldState.all
+                readForEdit({
+                    val updated = if (expand) previous.filterNot(::matches)
+                        else (previous + tree.blocks.values.filter(::matches)).associateBy { it.header }.values.sortedBy { it.header }
+                    if (updated == previous) null else FoldState(updated)
+                }) { next ->
+                    if (next == null) return@readForEdit
+                    val covering = next.visible.hiding(caret) ?: next.visible.hiding(mark)
+                    if (covering != null) {
+                        caret = covering.header
+                        mark = caret
+                        upstream = false
+                        desiredX = null
+                    }
+                    secondary = emptyList()
+                    readCaret(caret, next)
+                }
+            }
+        }
     }
 
     fun unfold() = enqueue {
@@ -321,7 +442,7 @@ internal class DocumentState(
         if (!Appearance.current.sticky || visibleRows < 4) return emptyList()
         pinnedPath?.let { return it }
         if (editingHeaders.isNotEmpty()) return editingHeaders
-        val tree = structure ?: return emptyList()
+        val tree = foldTree ?: return emptyList()
         val limit = minOf(3, visibleRows / 4)
         val available = if (loaded(caret) && caretIndex >= top) minOf(limit, caretIndex - top) else limit
         val result = ArrayList<StickyRow>(available)
@@ -331,7 +452,7 @@ internal class DocumentState(
             val row = page.rows.getOrNull(index) ?: break
             val scope = tree.stickyAt(row.offset, pixelOffset > 0, parent) ?: break
             val block = scope.block
-            if (folds.any { it.header == block.header }) break
+            if (collapsedAt(block.header) != null) break
             // The first row outside the scope pushes this title out of its slot.
             val next = page.rows.getOrNull(index + 1)
             val push = if (next != null && next.offset >= scope.end) pixelOffset else 0
@@ -646,7 +767,7 @@ internal class DocumentState(
                     (edit == null || first <= edit.from) && firstLine != null) loaded.copy(firstLine = firstLine) else loaded
                 val paint = if (edit != null && featuresReady) {
                     val oldGuides = bracketGuides
-                    val arrows = structure?.blocks?.subMap(oldSource.rows.first().offset, oldSource.rows.last().end)?.keys
+                    val arrows = foldTree?.blocks?.subMap(oldSource.rows.first().offset, oldSource.rows.last().end)?.keys
                         ?: pendingPaint?.arrows.orEmpty()
                     withContext(Dispatchers.Default) {
                         val shifted = arrows.mapNotNullTo(HashSet<Long>()) { header ->
@@ -728,7 +849,7 @@ internal class DocumentState(
         upstream = atEnd
         caret = to
         if (!extend) mark = to
-        if (folds.any { to in it.body until it.end }) {
+        if (folds.hiding(to) != null) {
             readCaret(to, FoldState(foldState.all.filterNot { to in it.body until it.end }))
         } else if (!loaded(to)) readCaret(to)
         else if (show) reveal() else {
@@ -794,7 +915,7 @@ internal class DocumentState(
                 Key.DirectionLeft -> if (!extend && start < end) start else adjacent(current, index, true, ctrl)
                 Key.DirectionRight -> if (!extend && start < end) end else {
                     val next = adjacent(current, index, false, ctrl)
-                    folds.firstOrNull { it.body == next }?.end ?: next
+                    folds.atBody(next)?.end ?: next
                 }
                 else -> {
                     val dx = desiredX ?: metrics.xAt(row, row.column(caret, file.charset))
@@ -948,8 +1069,8 @@ internal class DocumentState(
         else atCaret { row, i ->
             val col = row.column(caret, file.charset)
             val boundary = when {
-                backwards && i > 0 && caret == row.offset -> folds.firstOrNull { it.end == caret }
-                !backwards && col == row.text.length -> folds.firstOrNull { it.body == row.end }
+                backwards && i > 0 && caret == row.offset -> folds.getOrNull(folds.binarySearchBy(caret) { it.end })
+                !backwards && col == row.text.length -> folds.atBody(row.end)
                 else -> null
             }
             if (boundary != null) {
@@ -1218,7 +1339,7 @@ internal class DocumentState(
     private data class Request(val offset: Long, val kind: Kind, val generation: Long)
 
     private fun goTo(pos: Long, kind: Kind) {
-        val dest = folds.firstOrNull { pos in it.body until it.end }?.header ?: pos.coerceIn(file.bom.toLong(), file.size)
+        val dest = folds.hiding(pos)?.header ?: pos.coerceIn(file.bom.toLong(), file.size)
         val index = page.index(dest)
         if (dest >= page.rows.first().offset && (page.rows.last().end == file.size ||
                 dest < page.rows.last().end && index + visibleRows + 1 < page.rows.size)) {
@@ -1303,6 +1424,7 @@ internal class DocumentState(
         numbering?.cancel()
         reflow?.cancel()
         analysis?.cancel()
+        foldJob?.cancel()
         editingJob?.cancel()
         job?.cancel()
     }

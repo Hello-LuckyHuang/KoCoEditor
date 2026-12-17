@@ -1,5 +1,6 @@
 package com.helloluckyhuang.mytextediter.ui
 
+import com.helloluckyhuang.mytextediter.editor.analysis.atBody
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -133,10 +134,9 @@ private fun DocumentState.location(): String? {
     val rows = sourcePage.rows
     val index = sourcePage.index(caret)
     var line = firstLine ?: return null
-    val hidden = folds.associateBy { it.body }
     for (i in 0 until index) {
         val row = rows[i]
-        if (row.delimiter.isNotEmpty()) line += 1 + (hidden[row.end]?.hidden ?: 0)
+        if (row.delimiter.isNotEmpty()) line += 1 + (folds.atBody(row.end)?.hidden ?: 0)
     }
     val row = rows[index]
     return if (row.continued) "第 $line 行" else "$line:" + (row.column(caret, file.charset) + 1)

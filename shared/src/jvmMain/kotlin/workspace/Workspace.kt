@@ -439,6 +439,10 @@ internal class Workspace(
             val closable = group.tabs.filterNot { it.pinned }
             when {
                 key == Key.Enter -> if (shift) tab.togglePin() else tab.preview = false
+                key == Key.Zero && ctrl -> tab.doc.foldRanges()
+                key == Key.J && ctrl -> tab.doc.unfold()
+                key == Key.Comma && ctrl -> tab.doc.foldSelection()
+                ctrl && key.nativeKeyCode in 49..55 -> tab.doc.foldRanges(level = key.nativeKeyCode - 48)
                 key == Key.W && !ctrl -> closeViews(group, closable)
                 key == Key.U && !ctrl -> closeViews(group, closable.filter { it.savedTab() })
                 key == Key.O && !ctrl -> transfer(group, tab, move = false)

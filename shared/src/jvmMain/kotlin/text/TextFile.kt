@@ -143,6 +143,51 @@ internal class TextFile private constructor(
         return charset.newDecoder().decode(ByteBuffer.wrap(read(start, (end - start).toInt()))).toString()
     }
 
+    // Sequential scan of the piece table, including unsaved edits. Split on encoded
+    // newlines so fold boundaries remain exact across BOMs, CRLF and buffer edges.
+    fun scanLines(check: () -> Unit, visit: (String, Long, Long) -> Unit) {
+        verify()
+        val bytes = ByteArray(minOf(size - bom, LINE_BLOCK.toLong() + unit).toInt())
+        val pending = java.io.ByteArrayOutputStream()
+        var start = bom.toLong()
+        var base = start
+        channel().use { channel ->
+            while (base < size) {
+                check()
+                val count = minOf(bytes.size.toLong(), size - base).toInt()
+                root!!.read(channel, base, ByteBuffer.wrap(bytes, 0, count))
+                fun code(i: Int): Int {
+                    if (i + unit > count) return -1
+                    val a = bytes[i].toInt() and 255
+                    if (unit == 1) return a
+                    val b = bytes[i + 1].toInt() and 255
+                    return if (charset == Charsets.UTF_16LE) a or (b shl 8) else (a shl 8) or b
+                }
+                var from = 0
+                var i = 0
+                while (i + unit <= count && i < LINE_BLOCK) {
+                    val c = code(i)
+                    if (c != 13 && c != 10) { i += unit; continue }
+                    val end = i + if (c == 13 && code(i + unit) == 10) unit * 2 else unit
+                    val text = if (pending.size() == 0) String(bytes, from, i - from, charset) else {
+                        pending.write(bytes, from, i - from)
+                        pending.toString(charset).also { pending.reset() }
+                    }
+                    visit(text, start, base + end)
+                    start = base + end
+                    from = end
+                    i = end
+                }
+                // A single minified line must not consume memory proportional to the file.
+                if (pending.size() < FULL_ANALYSIS_LIMIT) pending.write(bytes, from, i - from)
+                check(i > 0) { "Invalid text encoding" }
+                base += i
+            }
+        }
+        if (start < size) visit(pending.toString(charset), start, size)
+        verify()
+    }
+
     fun modified(row: Row) = root?.modified(row.offset, row.end) ?: true
 
     val encoding get() = Encoding(charset, bom)

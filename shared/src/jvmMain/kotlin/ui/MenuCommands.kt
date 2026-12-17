@@ -3,6 +3,7 @@ package com.helloluckyhuang.mytextediter.ui
 import com.helloluckyhuang.mytextediter.app.*
 import com.helloluckyhuang.mytextediter.app.sendRequest
 import com.helloluckyhuang.mytextediter.editor.*
+import com.helloluckyhuang.mytextediter.editor.analysis.FoldKind
 import com.helloluckyhuang.mytextediter.language.lsp.Feature
 import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.settings.EditorSettings
@@ -158,7 +159,20 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
             }
             display("自动换行", settings.wrap) { it.copy(wrap = !it.wrap) }
             document("折叠或展开作用域", "Ctrl+Shift+-") { doc.toggleFold() }
-            document("全部展开", "Ctrl+Shift+U") { doc.unfold() }
+            submenu("折叠和展开") {
+                document("全部折叠", "Ctrl+K Ctrl+0") { doc.foldRanges() }
+                document("全部展开", "Ctrl+Shift+U") { doc.unfold() }
+                document("折叠所选行", "Ctrl+K Ctrl+,") { doc.foldSelection() }
+                document("递归折叠") { doc.foldRanges(recursive = true) }
+                document("递归展开") { doc.foldRanges(recursive = true, expand = true) }
+                section()
+                document("折叠所有注释") { doc.foldRanges(FoldKind.Comment) }
+                document("折叠所有导入") { doc.foldRanges(FoldKind.Imports) }
+                document("折叠所有区域") { doc.foldRanges(FoldKind.Region) }
+                document("展开所有区域") { doc.foldRanges(FoldKind.Region, expand = true) }
+                section()
+                for (level in 1..7) document("折叠第 ${level} 层", "Ctrl+K Ctrl+$level") { doc.foldRanges(level = level) }
+            }
             document("查看说明", "F1") { language(Feature.HOVER) }
         }
         MainMenu.Go -> {

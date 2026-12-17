@@ -143,7 +143,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
     val digits = doc.file.size.toString().length
     SideEffect { if (digits > reservedDigits) reservedDigits = digits }
     val gutter = with(density) {
-        if (!settings.numbers) 12.dp.roundToPx() else maxOf(64.dp.roundToPx(), reservedDigits * 7.2.dp.roundToPx() + 38.dp.roundToPx())
+        if (!settings.numbers) 32.dp.roundToPx() else maxOf(64.dp.roundToPx(), reservedDigits * 7.2.dp.roundToPx() + 38.dp.roundToPx())
     }
     fun measure(view: IntSize) {
         if (view.width > 0 && (!doc.uses(lines) || doc.width != view.width ||

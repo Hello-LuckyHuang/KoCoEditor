@@ -42,6 +42,14 @@ internal class CodeSupport(
         private set
     var hints by mutableStateOf<Map<Long, String>>(emptyMap())
         private set
+    override fun folds(version: Int, ranges: List<org.eclipse.lsp4j.FoldingRange>) = ui {
+        val snap = snapshot ?: return@ui
+        if (revision != version || editor.doc.file !== snap.file) return@ui
+        scope.launch {
+            val extra = withContext(Dispatchers.Default) { ranges.mapNotNull(snap::fold) }
+            if (!closed && version == revision) editor.doc.supplementFolds(snap.file, extra)
+        }
+    }
     override fun hints(version: Int, hints: List<org.eclipse.lsp4j.InlayHint>) = ui {
         val snap = snapshot ?: return@ui
         if (revision != version || snap.file !== editor.doc.file) return@ui

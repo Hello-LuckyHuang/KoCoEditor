@@ -1,5 +1,6 @@
 package com.helloluckyhuang.mytextediter.ui.editor
 
+import com.helloluckyhuang.mytextediter.editor.analysis.atBody
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
@@ -350,10 +351,9 @@ internal class SkiaLines(
             val tag = layout(label, label = true)
             tag.paint(canvas, left - 3 * pad - tag.maxIntrinsicWidth, y + (h - tag.height) / 2)
         }
-        val bodyFolds = if (motion == null) emptyMap() else (opened?.folds ?: doc.folds).associateBy { it.body }
+        val bodyFolds = opened?.folds ?: doc.folds
         val cursorIndex = if (!doc.loaded(doc.caret)) -1 else closed?.page?.index(doc.caret) ?: doc.caretIndex
-        val collapsed = closed?.folds ?: doc.folds
-        val folds = if (collapsed.isEmpty()) emptyMap() else collapsed.associateBy { it.body }
+        val folds = closed?.folds ?: doc.folds
         val openness = when {
             motion == null -> 0f
             motion.expanding -> motion.progress
@@ -375,11 +375,11 @@ internal class SkiaLines(
                 row.offset == motion?.block?.header -> motion.block
                 else -> doc.blockAt(row.offset)
             }
-            if (settings.numbers && (block != null || ready && doc.pendingArrow(row.offset))) {
+            if (block != null || ready && doc.pendingArrow(row.offset)) {
                 val open = when {
                     block == null -> 1f
                     block === motion?.block -> openness
-                    (if (body) bodyFolds else folds)[block.body]?.header == block.header -> 0f
+                    (if (body) bodyFolds else folds).atBody(block.body)?.header == block.header -> 0f
                     else -> 1f
                 }
                 val hit = FoldHit(row.offset, false)
@@ -493,7 +493,7 @@ internal class SkiaLines(
                 }
             }
             var lineEnd: Float? = null
-            val folded = (if (body) bodyFolds else folds)[row.end]
+            val folded = (if (body) bodyFolds else folds).atBody(row.end)
             if (folded != null && folded != motion?.block) {
                 val note = layout(" …  ${folded.hidden} 行 ", label = true)
                 val w = note.maxIntrinsicWidth + 4 * density
@@ -558,7 +558,7 @@ internal class SkiaLines(
             }
             canvas.restore()
         }
-        fun advance(row: Row): Long = if (row.delimiter.isEmpty()) 0L else 1L + (folds[row.end]?.hidden ?: 0)
+        fun advance(row: Row): Long = if (row.delimiter.isEmpty()) 0L else 1L + (folds.atBody(row.end)?.hidden ?: 0)
         var number = (if (closed == null) doc.firstLine else closed.firstLine)?.let { first ->
             var n = first
             for (k in 0 until top) n += advance(page.rows[k])
@@ -598,7 +598,7 @@ internal class SkiaLines(
                     drawRow(expanded, fullSource, j, y + dy, bodyNumber, body = true, clipBottom = y + min(gap, dy + h))
                     val line = expanded.rows[j]
                     if (line.delimiter.isNotEmpty()) {
-                        val hidden = bodyFolds[line.end]?.hidden ?: 0
+                        val hidden = bodyFolds.atBody(line.end)?.hidden ?: 0
                         bodyNumber = bodyNumber?.plus(1 + hidden)
                     }
                 }

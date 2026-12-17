@@ -5,11 +5,12 @@ import com.helloluckyhuang.mytextediter.text.Page
 
 // Indexed by actual delimiter offsets, independent of foldable line ranges.
 // Parent links let a viewport start inside a scope without scanning from line 1.
-internal class BracketGuides {
+internal class BracketGuides(private val enabled: Boolean = true) {
     class Endpoint(val mate: Long, val depth: Int)
     val tokens = java.util.TreeMap<Long, Endpoint>()
 
     fun pair(open: Long, close: Long, depth: Int) {
+        if (!enabled || tokens.size >= 120_000) return
         tokens[open] = Endpoint(close, depth)
         tokens[close] = Endpoint(open, depth)
     }
@@ -21,6 +22,7 @@ internal class BracketGuides {
     private val openings = java.util.TreeMap<Long, Guide>()
 
     fun add(open: Long, close: Long, column: Int) {
+        if (!enabled || openings.size >= 60_000) return
         openings[open] = Guide(open, close, column)
     }
 

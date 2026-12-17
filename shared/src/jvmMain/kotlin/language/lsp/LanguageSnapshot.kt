@@ -1,5 +1,8 @@
 package com.helloluckyhuang.mytextediter.language.lsp
 
+import com.helloluckyhuang.mytextediter.editor.analysis.Block
+import com.helloluckyhuang.mytextediter.editor.analysis.FoldKind
+import org.eclipse.lsp4j.FoldingRange
 import com.helloluckyhuang.mytextediter.text.FULL_ANALYSIS_LIMIT
 import com.helloluckyhuang.mytextediter.text.TextFile
 import com.helloluckyhuang.mytextediter.text.wordPart
@@ -40,6 +43,23 @@ internal class LanguageSnapshot(val file: TextFile) {
             if (c == '\n' || c == '\r') lines.add(j)
         }
         offsets[j] = n
+    }
+
+    fun fold(range: FoldingRange): Pair<Block, Int>? {
+        val start = range.startLine
+        val end = range.endLine
+        if (start !in lines.indices || end !in lines.indices || start >= end) return null
+        val body = lines[start + 1]
+        val stop = lines.getOrNull(end + 1) ?: text.length
+        if (body >= stop) return null
+        val kind = when (range.kind) {
+            "comment" -> FoldKind.Comment
+            "imports" -> FoldKind.Imports
+            "region" -> FoldKind.Region
+            else -> FoldKind.Code
+        }
+        val title = text.substring(lines[start], minOf(body - 1, lines[start] + 512))
+        return Block(byteAt(lines[start]), byteAt(body), byteAt(stop), end - start, title, kind) to start
     }
 
     fun index(byte: Long): Int {
