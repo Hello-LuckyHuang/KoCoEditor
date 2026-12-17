@@ -344,7 +344,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                     CompletionPopup(language, IntOffset(max(0, x), max(0, y + lines.lineHeight)))
                 }
             }
-            if (settings.minimap && doc.featuresReady) MiniMap(doc)
+            if (settings.minimap && doc.featuresReady) MiniMap(doc, syntax, editor.code?.problems.orEmpty(), settings.changes)
             ScrollTrack(true, { doc.fraction }, { doc.extent }, doc::drag)
         }
         if (!settings.wrap) Box(Modifier.fillMaxWidth().padding(end = 14.dp)) {
@@ -400,34 +400,6 @@ private fun ScrollTrack(vertical: Boolean, fraction: () -> Double, extent: () ->
                 if (vertical) Size(size.width - 2*inset, span) else Size(span, size.height - 2*inset),
                 CornerRadius(6.dp.toPx()))
         }
-    }
-}
-
-@Composable
-private fun MiniMap(doc: DocumentState) {
-    Canvas(Modifier.width(76.dp).fillMaxHeight().background(tone(Color(0xFFF5F8FA), 0xFF272A2F)).pointerInput(doc) {
-        awaitPointerEventScope {
-            while (true) {
-                val event = awaitPointerEvent()
-                val point = event.changes.firstOrNull() ?: continue
-                if (point.pressed || point.previousPressed) {
-                    val index = (point.position.y / size.height.coerceAtLeast(1) * doc.page.rows.size).toInt()
-                    doc.seek(doc.page.rows[index.coerceIn(doc.page.rows.indices)].offset)
-                    point.consume()
-                }
-            }
-        }
-    }) {
-        val rows = doc.page.rows
-        val step = size.height / rows.size
-        val stride = ceil(1f / step).toInt().coerceAtLeast(1)
-        for (i in rows.indices step stride) {
-            val text = rows[i].text
-            val left = text.take(100).indexOfFirst { !it.isWhitespace() }
-            if (left >= 0) drawLine(Color(0xFF96A9B3), Offset(size.width * left / 100, i * step),
-                Offset(size.width * min(100, text.length) / 100, i * step))
-        }
-        drawRect(Color(0x332779B6), Offset(0f, doc.top * step), Size(size.width, doc.visibleRows * step))
     }
 }
 

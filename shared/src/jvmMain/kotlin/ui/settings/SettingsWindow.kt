@@ -165,7 +165,7 @@ private val options = listOf(
     Option(SettingsPage.Editing, "诊断与悬停", "悬停卡片显示在上方",
         "悬停说明和诊断卡片优先显示在所在行的上方，放不下时显示在下方", "hoverAbove", EditorSettings::hoverAbove) { change("hoverAbove", it.toString()) },
     Option(SettingsPage.Editing, "显示", "缩略图",
-        "在编辑区右侧显示当前数据页的代码概览", "minimap", EditorSettings::minimap) { change("minimap", it.toString()) },
+        "在右侧显示彩色代码缩略图，单击定位，拖动视口浏览全文", "minimap", EditorSettings::minimap) { change("minimap", it.toString()) },
     Option(SettingsPage.Editing, "文本", "拖放编辑",
         "拖动所选文字以移动，按住 Ctrl（macOS 上为 ⌥）则复制", "dragEdit", EditorSettings::dragEdit) { change("dragEdit", it.toString()) },
     Option(SettingsPage.General, "保存", "热退出",

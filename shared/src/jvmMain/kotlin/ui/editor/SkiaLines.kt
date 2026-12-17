@@ -57,17 +57,7 @@ internal class SkiaLines(
         TextStyle().apply {
             fontFamilies = if (px == size) families else fontFallbacks(DEFAULT_FONT)
             fontSize = px
-            color = when (ink) {
-                Syntax.KEYWORD.toArgb() -> theme.getOrNull(2) ?: ink
-                Syntax.STRING.toArgb() -> theme.getOrNull(3) ?: ink
-                Syntax.COMMENT.toArgb() -> theme.getOrNull(4) ?: ink
-                Syntax.NUMBER.toArgb() -> theme.getOrNull(5) ?: ink
-                Syntax.KEY.toArgb() -> tone(ink, 0xFF77BDED)
-                Syntax.MATCH.toArgb() -> tone(ink, 0xFFEF94BD)
-                0xFF71828E.toInt() -> theme.getOrNull(9) ?: ink
-                normal -> ink
-                else -> if (dark) androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.Color(ink), androidx.compose.ui.graphics.Color.White, 0.39f).toArgb() else ink
-            }
+            color = syntaxColor(ink, theme, dark, normal)
             applyTypography(ink == Syntax.COMMENT.toArgb())
         }
     }
@@ -663,4 +653,16 @@ internal class SkiaLines(
         private val palette = intArrayOf(0xFF965700.toInt(), 0xFF7246BD.toInt(), 0xFF00728D.toInt(),
             0xFFAC3365.toInt(), 0xFF16734A.toInt(), 0xFF2C5CBB.toInt())
     }
+}
+
+internal fun syntaxColor(ink: Int, theme: List<Int>, dark: Boolean, normal: Int) = when (ink) {
+    Syntax.KEYWORD.toArgb() -> theme.getOrNull(2) ?: ink
+    Syntax.STRING.toArgb() -> theme.getOrNull(3) ?: ink
+    Syntax.COMMENT.toArgb() -> theme.getOrNull(4) ?: ink
+    Syntax.NUMBER.toArgb() -> theme.getOrNull(5) ?: ink
+    Syntax.KEY.toArgb() -> if (dark) 0xFF77BDED.toInt() else ink
+    Syntax.MATCH.toArgb() -> if (dark) 0xFFEF94BD.toInt() else ink
+    0xFF71828E.toInt() -> theme.getOrNull(9) ?: ink
+    normal -> ink
+    else -> if (dark) androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.Color(ink), androidx.compose.ui.graphics.Color.White, 0.39f).toArgb() else ink
 }
