@@ -47,7 +47,8 @@ internal object Appearance {
         require(Files.size(path) <= 1024 * 1024) { "设置文件过大" }
         val p = Properties()
         Files.newInputStream(path).use { p.load(it) }
-        require("font" in p && "size" in p) { "无法识别设置文件" }
+        // Properties inherits Hashtable.contains, so Kotlin's "in" checks values.
+        require(p.containsKey("font") && p.containsKey("size")) { "无法识别设置文件" }
         return EditorSettings(
             p.getProperty("font")?.takeIf { it.isNotBlank() } ?: DEFAULT_FONT,
             p.getProperty("size")?.toIntOrNull()?.takeIf { it in MIN_SIZE..MAX_SIZE } ?: 12,
