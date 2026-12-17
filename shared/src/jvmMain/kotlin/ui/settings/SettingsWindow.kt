@@ -479,7 +479,7 @@ internal fun SettingsWindow(ws: Workspace) {
                             if (filtering && (showFont || showSize)) Section(SettingsPage.Font.title)
                             if (showFont) {
                                 SettingRow("搜索系统字体", "") {
-                                    Field(search, Modifier.width(SettingWidth))
+                                    Field(search, SettingFieldSize)
                                 }
                                 Box(Modifier.height(146.dp).fillMaxWidth().controlSurface(Surface, outline = Line).padding(3.dp)) {
                                     if (filtered.isEmpty()) Label("没有匹配的字体", Modifier.padding(8.dp), Muted)
@@ -514,12 +514,12 @@ internal fun SettingsWindow(ws: Workspace) {
                             }
                             if (showThemes) {
                                 Row(Modifier.align(Alignment.End).padding(end = 6.dp)) {
-                                    ButtonText(uiText("导入 VS Code 配色主题…"), active = true) { themePicker = true }
+                                    SettingButton(uiText("导入 VS Code 配色主题…")) { themePicker = true }
                                 }
                             }
                             if (showServer) {
                                 Row(Modifier.align(Alignment.End).padding(end = 6.dp)) {
-                                    ButtonText(uiText("服务器命令和高级参数…"), active = true) {
+                                    SettingButton(uiText("服务器命令和高级参数…")) {
                                         val path = LanguageServers.config
                                         val initial = runCatching {
                                             if (java.nio.file.Files.exists(path)) java.nio.file.Files.readString(path).removePrefix("\uFEFF") else "{}"
@@ -549,7 +549,7 @@ internal fun SettingsWindow(ws: Workspace) {
                                                     if (text != entry.read(draft)) update(text)
                                                 }
                                             }
-                                            Field(input, Modifier.width(SettingWidth))
+                                            Field(input, SettingFieldSize)
                                         } else {
                                             val prefix = "theme.${entry.id}."
                                             val themes = if (entry.id == "light" || entry.id == "dark")

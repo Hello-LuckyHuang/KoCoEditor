@@ -25,6 +25,7 @@ import com.helloluckyhuang.mytextediter.ui.components.*
 import com.helloluckyhuang.mytextediter.ui.uiText
 
 internal val SettingWidth = 184.dp
+internal val SettingFieldSize = Modifier.width(SettingWidth).height(30.dp)
 private val borderColor get() = tone(Color(0xFFBBC2CB), 0xFF565B64)
 
 @Composable
@@ -41,6 +42,19 @@ internal fun SettingText(
         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         style = style.copy(color = color, fontSize = if (small) (style.fontSize.value - 2).sp else style.fontSize,
             fontWeight = if (bold) FontWeight.SemiBold else style.fontWeight))
+}
+
+@Composable
+internal fun SettingButton(label: String, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    val focused by source.collectIsFocusedAsState()
+    val pressed by source.collectIsPressedAsState()
+    Box(SettingFieldSize.fieldSurface(focused, hovered, pressed)
+        .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+        .padding(horizontal = 7.dp), contentAlignment = Alignment.CenterStart) {
+        SettingText(label, active = hovered || focused)
+    }
 }
 
 @Composable
@@ -96,7 +110,7 @@ internal fun SettingDropdown(value: String, values: List<String>, change: (Strin
         else -> borderColor
     }
     Box {
-        Row(Modifier.width(SettingWidth).height(30.dp)
+        Row(SettingFieldSize
             .controlSurface(tone(Color.White, 0xFF303238), outline = border)
             .clickable(interaction, indication = null, role = Role.DropdownList) { open = true }
             .padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically,

@@ -90,6 +90,13 @@ internal fun ButtonText(value: String, active: Boolean = false, primary: Boolean
     }
 }
 
+internal fun Modifier.fieldSurface(focused: Boolean, hovered: Boolean, pressed: Boolean = false) =
+    controlSurface(if (pressed) Paper else Surface, outline = when {
+        focused || pressed -> Accent
+        hovered -> Accent.copy(alpha = 0.55f)
+        else -> Line
+    })
+
 @Composable
 internal fun Field(state: TextFieldState, modifier: Modifier = Modifier,
                    multi: Boolean = false, submit: (() -> Unit)? = null) {
@@ -97,7 +104,7 @@ internal fun Field(state: TextFieldState, modifier: Modifier = Modifier,
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     BasicTextField(state,
-        modifier.controlSurface(Surface, outline = if (focused) Accent else if (hovered) Accent.copy(alpha = 0.55f) else Line)
+        modifier.fieldSurface(focused, hovered)
             .hoverable(interaction)
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent {
