@@ -58,10 +58,14 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel, docked: Boolean = false)
         ws.panel = null
         ws.refocus()
     }
+    fun notice(text: String) {
+        status = ""
+        ws.message(text)
+    }
     fun open(row: ResultRow) {
         if (saving || exit.closing) return
         if (row.range != null && ws.tabs.any { it.path == row.path && it.dirty }) {
-            status = "该文件有未保存的修改，保存后请重新搜索"
+            notice("该文件有未保存的修改，保存后请重新搜索")
             return
         }
         if (row.range == null) {
@@ -71,7 +75,7 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel, docked: Boolean = false)
             scope.launch {
                 if (withContext(Dispatchers.IO) { file.unchanged() }) {
                     exit.finish { ws.open(row.path, hit = row.range, expected = file) }
-                } else status = "文件已变化，请刷新搜索结果"
+                } else notice("文件已变化，请刷新搜索结果")
             }
         }
     }
@@ -94,8 +98,8 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel, docked: Boolean = false)
                 index = 0
                 list.scrollToItem(0)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { status = e.message ?: "搜索失败" }
-            catch (_: StackOverflowError) { status = "表达式嵌套过深" }
+            catch (e: Exception) { notice(e.message ?: "搜索失败") }
+            catch (_: StackOverflowError) { notice("表达式嵌套过深") }
             finally { if (job === coroutineContext[Job]) job = null }
         }
     }
@@ -103,11 +107,11 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel, docked: Boolean = false)
         if (exit.closing) return
         val data = results ?: return
         if (data.files.isEmpty() || saving) return
-        if (data.truncated) { status = "结果已截断，请缩小查找范围再替换"; return }
+        if (data.truncated) { notice("结果已截断，请缩小查找范围再替换"); return }
         val paths = data.files.map { it.file.path }.toSet()
         val opened = ws.tabs.filter { it.path in paths }
         if (opened.any { it.dirty || it.busy || it.doc.loadingEdit || it.doc.hasPendingCommands }) {
-            status = "匹配文件含未保存的修改，保存并重新搜索后才能替换"
+            notice("匹配文件含未保存的修改，保存并重新搜索后才能替换")
             return
         }
         if (!confirm) { confirm = true; return }
@@ -128,8 +132,8 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel, docked: Boolean = false)
                     }
                     if (loaded != null && !tab.dirty) tab.install(loaded)
                 }
-                status = "已替换 $ok 个文件，跳过或失败 $skipped 个"
-            } catch (e: Exception) { status = e.message ?: "替换失败" }
+                notice("已替换 $ok 个文件，跳过或失败 $skipped 个")
+            } catch (e: Exception) { notice(e.message ?: "替换失败") }
             finally { saving = false; ws.changing = false }
         }
     }
@@ -221,7 +225,7 @@ internal fun WorkspacePanel(ws: Workspace, mode: Panel, docked: Boolean = false)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label(if (saving) "正在写入磁盘…" else status,Modifier.weight(1f),Muted)
-                if (job != null) ButtonText("停止") { job?.cancel(); job = null; status = "已停止" }
+                if (job != null) ButtonText("停止") { job?.cancel(); job = null; notice("已停止") }
             }
         }
     }

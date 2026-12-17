@@ -11,6 +11,8 @@ import java.nio.file.*
 import kotlinx.coroutines.*
 import org.eclipse.lsp4j.Position
 
+internal class Notice(val text: String)
+
 internal enum class Panel { Quick, Search, Replace }
 
 internal class Workspace(
@@ -18,6 +20,9 @@ internal class Workspace(
     private val external: ((Loaded) -> Unit)? = null,
     private val projectWindow: ((Path) -> Unit)? = null
 ) {
+    val notices = mutableStateListOf<Notice>()
+    init { initial.error?.let(::message) }
+
     private fun editor(data: Loaded) = Editor(scope, data, this)
     val tabs = mutableStateListOf<Editor>().apply {
         if (initial.file.path != null || initial.transfer != null) add(editor(initial))
@@ -32,7 +37,7 @@ internal class Workspace(
         groups.forget(tab)
         tabs.remove(tab)
     }
-    private var emptyPrompt by mutableStateOf<Prompt?>(initial.error?.let(Prompt::Message))
+    private var emptyPrompt by mutableStateOf<Prompt?>(null)
     var prompt: Prompt?
         get() = active?.prompt ?: emptyPrompt
         set(value) {
@@ -185,7 +190,10 @@ internal class Workspace(
     }
 
     fun message(text: String) {
-        if (prompt == null) prompt = Prompt.Message(text)
+        if (text.isBlank() || Appearance.current.quietNotifications) return
+        notices.removeAll { it.text == text }
+        if (notices.size >= 3) notices.removeAt(0)
+        notices.add(Notice(text))
     }
 
     fun reopen() {
@@ -392,7 +400,7 @@ internal class Workspace(
         if (folder != null && Appearance.current.recentDirs) scope.launch {
             try { ProjectHistory.record(folder) }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { active?.status = "无法记录最近项目：${e.message.orEmpty()}" }
+            catch (e: Exception) { message("无法记录最近项目：${e.message.orEmpty()}") }
         }
     }
 

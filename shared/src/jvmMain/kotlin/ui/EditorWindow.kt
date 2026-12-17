@@ -182,7 +182,7 @@ internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) 
             withFrameNanos { }
             try { FileHistory.record(path) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { editor.status = "无法更新最近文件" }
+            catch (_: Exception) { ws.message("无法更新最近文件") }
         }
         if (prefs.autoLsp && ws.root != null && editor.doc.featuresReady) LaunchedEffect(editor, editor.path, editor.doc.languageId) {
             if (editor.path != null && editor.code == null &&
@@ -206,10 +206,11 @@ internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) 
                 exit = shrinkHorizontally(tween(Appearance.duration(145)), shrinkTowards = Alignment.Start) + fadeOut(tween(Appearance.duration(115)))) {
                 Row { Explorer(ws) }
             }
-            Box(Modifier.weight(1f).fillMaxHeight()) { EditorPanes(ws, ws.groups.root, trace) }
+            Box(Modifier.weight(1f).fillMaxHeight()) { EditorSurfaceWithDrag(ws, trace) }
         }
-        if (editor != null && Appearance.current.statusBar) key(editor.doc) { StatusBar(editor) } else Spacer(Modifier.height(4.dp))
+        if (prefs.statusBar) StatusBar(ws) else Spacer(Modifier.height(4.dp))
     }
+    WindowNotifications(ws)
     WorkspaceProgress(ws.changing && ws.panel == null)
     ws.prompt?.let { prompt -> key(prompt) { EditorDialog(ws, prompt) } }
     if (!dockSearch) ws.panel?.let { WorkspacePanel(ws, it) }
@@ -218,11 +219,6 @@ internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) 
 @Composable
 internal fun ColumnScope.EditorContent(editor: Editor, trace: StartupTrace?,
     doc: com.helloluckyhuang.mytextediter.editor.DocumentState, focused: Boolean) {
-    if (editor.external) Row(Modifier.fillMaxWidth().padding(5.dp, 3.dp).controlSurface(tone(Color(0xFFFFF2D7), 0xFF594628)), verticalAlignment = Alignment.CenterVertically) {
-        Label("磁盘文件已更改或移除", Modifier.weight(1f).padding(start = 10.dp))
-        ButtonText("重新加载") { editor.workspace.reload(editor) }
-        ButtonText("稍后提醒") { editor.external = false }
-    }
     if (focused && editor.search) SearchBar(editor)
     Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
     UnifiedTextBox(editor, Modifier.weight(1f).fillMaxWidth(), trace, doc, focused)

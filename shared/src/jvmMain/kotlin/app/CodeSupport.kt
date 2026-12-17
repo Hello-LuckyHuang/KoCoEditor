@@ -69,7 +69,7 @@ internal class CodeSupport(
             items = emptyList()
             pending?.cancel()
         }
-        editor.status = reason
+        editor.workspace.message(reason)
     }
 
     override fun diagnostics(version: Int, items: List<Diagnostic>) = ui {
@@ -105,7 +105,7 @@ internal class CodeSupport(
     }
 
     fun nextProblem() {
-        if (items.isEmpty()) { editor.status = "暂无诊断"; return }
+        if (items.isEmpty()) { editor.workspace.message("暂无诊断"); return }
         val i = problems.indexOfFirst { it.start > editor.doc.caret }.coerceAtLeast(0)
         val at = problems[i].start
         editor.doc.select(at, at)
@@ -185,7 +185,7 @@ internal class CodeSupport(
                         val target = runCatching { Path.of(URI(answer.uri)) }.getOrNull()
                         if (target != null && target.isAbsolute && !target.toString().startsWith("\\\\"))
                             editor.open(target, answer.start)
-                        else editor.status = "无法打开该定义位置"
+                        else editor.workspace.message("无法打开该定义位置")
                     }
                     is Answer.Choices -> {
                         var start = index
@@ -201,9 +201,9 @@ internal class CodeSupport(
                                 range?.let { snap.byteAt(it.end) } ?: at, insert.replace("\r\n", "\n").replace("\n", document.eol))
                         }.filter { it.from <= it.to }.toList()
                         choice = 0
-                        if (choices.isEmpty()) editor.status = "没有匹配的补全项"
+                        if (choices.isEmpty()) editor.workspace.message("没有匹配的补全项")
                     }
-                    Answer.Empty -> editor.status = "未找到定义"
+                    Answer.Empty -> editor.workspace.message("未找到定义")
                 }
             } }
         }

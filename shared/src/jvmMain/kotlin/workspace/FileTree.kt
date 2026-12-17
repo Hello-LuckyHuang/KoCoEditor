@@ -21,7 +21,6 @@ internal class FileTree(private val ws: Workspace) {
     var anchor by mutableStateOf<Path?>(null)
     var operation by mutableStateOf<Operation?>(null)
     var hidden by mutableStateOf(false)
-    var error by mutableStateOf("")
     private var buffer = listOf<Path>()
     private var cut = false
     val canPaste get() = buffer.isNotEmpty()
@@ -47,7 +46,6 @@ internal class FileTree(private val ws: Workspace) {
         anchor = null
         buffer = emptyList()
         operation = null
-        error = ""
         if (root != null) load(root)
     }
 
@@ -59,7 +57,6 @@ internal class FileTree(private val ws: Workspace) {
     fun load(dir: Path) {
         val base = ws.root ?: return
         if (dir != base && expanded[dir] != true) return
-        error = ""
         val showAll = hidden
         loading.remove(dir)?.cancel()
         loading[dir] = ws.scope.launch {
@@ -97,7 +94,7 @@ internal class FileTree(private val ws: Workspace) {
                 }
                 children[dir] = entries
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.message ?: "读取目录失败" }
+            catch (e: Exception) { ws.message(e.message ?: "读取目录失败") }
             finally { if (loading[dir] === coroutineContext[Job]) loading.remove(dir) }
         }
     }

@@ -25,6 +25,7 @@ internal data class EditorSettings(val font: String = DEFAULT_FONT, val size: In
     val uiSize get() = extra["uiSize"] ?: "13"
     val uiWeight get() = extra["uiWeight"] ?: "400"
     val zoom get() = extra["zoom"] ?: "100%"
+    val quietNotifications get() = extra["quietNotifications"] == "true"
     val statusBar get() = extra["statusBar"]?.toBooleanStrictOrNull() ?: true
     val motion get() = extra["motion"] ?: "跟随系统"
     val lineHeight get() = extra["lineHeight"] ?: "20/13"

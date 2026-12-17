@@ -49,7 +49,6 @@ internal sealed interface Prompt {
     data object Settings : Prompt
     data class Palette(val mode: PaletteMode) : Prompt
     data class Project(val clone: Boolean) : Prompt
-    data class Message(val text: String) : Prompt
     data class Folder(val path: Path, val dropping: Boolean, val nextFolder: (String) -> Unit) : Prompt
     data class Exit(val next: () -> Unit) : Prompt
     data class Confirm(val next: () -> Unit) : Prompt
@@ -78,15 +77,16 @@ internal class Editor(
     fun clearDraft() {
         val backup = draftPath ?: return
         if (runCatching { Files.deleteIfExists(backup) }.isSuccess) draftPath = null
-        else status = "草稿未能清除：$backup"
+        else workspace.message("草稿未能清除：$backup")
     }
     private var baselineDirty = initial.transfer?.dirty == true
     private var contentDirty by mutableStateOf(baselineDirty)
     val dirty get() = contentDirty || doc.outputEncoding != doc.file.encoding || doc.eol != doc.originalEol
-    var status by mutableStateOf("")
+    var progress by mutableStateOf("")
+        private set
     var help by mutableStateOf<String?>(null)
     var code by mutableStateOf<CodeSupport?>(null)
-    var prompt by mutableStateOf<Prompt?>(initial.error?.let { Prompt.Message(it) })
+    var prompt by mutableStateOf<Prompt?>(null)
     val replacement by lazy(LazyThreadSafetyMode.NONE) { TextFieldState() }
     val lineNumber by lazy(LazyThreadSafetyMode.NONE) { TextFieldState() }
     var replacing by mutableStateOf(false)
@@ -143,6 +143,9 @@ internal class Editor(
     }
 
     fun view(key: Any) = views[key] ?: doc
+    fun moveView(from: Any, to: Any) {
+        views.remove(from)?.let { views[to] = it }
+    }
     fun duplicateView(from: Any, to: Any) {
         views.putIfAbsent(from, doc)
         views[to] = (view(from).takeIf { it.file === doc.file } ?: doc).forkView()
@@ -183,7 +186,7 @@ internal class Editor(
     val title get() = (if (dirty) "* " else "") + (path?.toString() ?: virtualName ?: "未命名") + "  —  " + NAME
 
     private fun create(data: Loaded, savedEol: String? = null): DocumentState = DocumentState(scope, data.file, data.page,
-        { if (!busy) status = it }, { edited ->
+        { if (!busy) workspace.message(it) }, { edited ->
             if (edited) preview = false
             contentDirty = baselineDirty || edited || draftPath != null
             if (views.isNotEmpty()) views.values.forEach { if (it !== doc) it.mirror(doc) }
@@ -236,7 +239,7 @@ internal class Editor(
         help = null
         external = false
         contentDirty = false
-        status = ""
+        progress = ""
         clearDraft()
         if (searchInput.isInitialized()) searchField.edit { replace(0, length, "") }
         previous = ""
@@ -247,7 +250,7 @@ internal class Editor(
         if (busy) return
         busy = true
         doc.lock(true)
-        status = label
+        progress = label
         search = false
         searchJob?.cancel()
         code?.dismiss()
@@ -261,8 +264,7 @@ internal class Editor(
             catch (e: Exception) {
                 busy = false
                 doc.lock(false)
-                status = "操作失败"
-                prompt = Prompt.Message(e.message ?: "无法完成操作")
+                workspace.message(e.message ?: "无法完成操作")
             }
         }
     }
@@ -277,7 +279,7 @@ internal class Editor(
         }
         fun write(target: Path) {
             if (workspace.tabs.any { it !== this && it.path == target }) {
-                prompt = Prompt.Message("该文件已在其他标签中打开")
+                workspace.message("该文件已在其他标签中打开")
                 return
             }
             val cursor = doc.caret
@@ -337,7 +339,7 @@ internal class Editor(
 
     fun jump() {
         val n = lineNumber.text.toString().toLongOrNull()
-        if (n == null || n < 1) { result = "请输入正整数"; return }
+        if (n == null || n < 1) { searchNotice("请输入正整数"); return }
         val snapshot = doc.file
         searchJob?.cancel()
         result = "定位中…"
@@ -348,9 +350,9 @@ internal class Editor(
                 if (pos != null) {
                     doc.select(pos, pos)
                     hideSearch()
-                } else result = "超出文件行数"
+                } else searchNotice("超出文件行数")
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { result = e.message ?: "定位失败" }
+            catch (e: Exception) { searchNotice(e.message ?: "定位失败") }
         }
     }
 
@@ -408,14 +410,14 @@ internal class Editor(
                     replacingText && replacement.text.toString() != template) return@launch
                 val hit = match.spans.firstOrNull()
                 when {
-                    match.count == 0 -> result = "未找到匹配项"
+                    match.count == 0 -> searchNotice("未找到匹配项")
                     action == SearchAction.ReplaceAll -> doc.enqueue {
                         if (file !== doc.file || query != term || options != config ||
                             replacement.text.toString() != template) return@enqueue
                         doc.replace(file.bom.toLong(), file.size, checkNotNull(match.replacement), file.bom.toLong())
                         doc.enqueue { result = "匹配 ${match.count} 处" }
                     }
-                    hit == null -> result = "没有其他匹配项"
+                    hit == null -> searchNotice("没有其他匹配项")
                     action == SearchAction.Replace -> replaceOne(hit, checkNotNull(match.replacement))
                     action == SearchAction.SelectAll -> {
                         doc.enqueue { if (doc.file === file) doc.setCursors(match.spans) }
@@ -431,10 +433,15 @@ internal class Editor(
                     }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (_: StackOverflowError) { result = "表达式嵌套过深" }
-            catch (e: java.util.regex.PatternSyntaxException) { result = "正则错误 ${e.description} (${e.index})" }
-            catch (e: Exception) { result = e.message ?: "匹配失败" }
+            catch (_: StackOverflowError) { searchNotice("表达式嵌套过深") }
+            catch (e: java.util.regex.PatternSyntaxException) { searchNotice("正则错误 ${e.description} (${e.index})") }
+            catch (e: Exception) { searchNotice(e.message ?: "匹配失败") }
         }
+    }
+
+    private fun searchNotice(text: String) {
+        result = ""
+        workspace.message(text)
     }
 
     fun hideSearch() {
@@ -468,7 +475,7 @@ internal class Editor(
                 previousOptions = options
                 previous = term
                 if (pos == null) {
-                    result = "未找到匹配项"
+                    searchNotice("未找到匹配项")
                     found = -1L
                     next = 0
                 } else {
@@ -478,7 +485,7 @@ internal class Editor(
                     result = "偏移 $pos B"
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { result = e.message ?: "查找失败" }
+            catch (e: Exception) { searchNotice(e.message ?: "查找失败") }
         }
     }
 
@@ -488,7 +495,7 @@ internal class Editor(
             try {
                 val config = LanguageServers.config
                 prompt = Prompt.Configure(true, if (Files.exists(config)) Files.readString(config).removePrefix("\uFEFF") else "{}")
-            } catch (e: Exception) { prompt = Prompt.Message(e.message ?: "读取配置失败") }
+            } catch (e: Exception) { workspace.message(e.message ?: "读取配置失败") }
         }
     }
 
@@ -519,7 +526,7 @@ internal class Editor(
     fun language(feature: Feature? = null, problem: Boolean = false) = doc.enqueue {
         val target = path
         if (target == null || doc.file.size > FULL_ANALYSIS_LIMIT) {
-            status = if (target == null) "请先保存文件以识别语言" else "超过 2 MiB，仅启用本地高亮"
+            workspace.message(if (target == null) "请先保存文件以识别语言" else "超过 2 MiB，仅启用本地高亮")
             return@enqueue
         }
         if (code?.failed == true) stopServer()

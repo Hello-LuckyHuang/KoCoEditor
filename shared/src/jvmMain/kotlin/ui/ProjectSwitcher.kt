@@ -95,13 +95,11 @@ private fun ProjectPopup(ws: Workspace, offset: Int, dismiss: () -> Unit) {
     val windows = LocalProjectWindows.current
     val scope = rememberCoroutineScope()
     var history by remember { mutableStateOf<List<Path>>(emptyList()) }
-    var error by remember { mutableStateOf("") }
     suspend fun refresh(remove: Path? = null) {
         try {
             history = if (!Appearance.current.recentDirs) emptyList() else if (remove == null) ProjectHistory.recent() else ProjectHistory.record(remove, remove = true)
-            error = ""
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { error = "无法更新最近项目" }
+        catch (e: Exception) { ws.message("无法更新最近项目") }
     }
     LaunchedEffect(Unit) { refresh() }
     val entries = buildList {
@@ -170,7 +168,6 @@ private fun ProjectPopup(ws: Workspace, offset: Int, dismiss: () -> Unit) {
                         }
                     }
                 }
-                if (error.isNotEmpty()) item { Label(error, Modifier.padding(8.dp), Muted) }
             }
             VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.matchParentSize().wrapContentWidth(Alignment.End))
         }

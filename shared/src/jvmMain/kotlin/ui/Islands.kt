@@ -19,7 +19,6 @@ import com.helloluckyhuang.mytextediter.app.*
 import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.ui.components.*
 import com.helloluckyhuang.mytextediter.workspace.*
-import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 internal val Chrome get() = tone(Color(0xFFEEF0F3), 0xFF191B1F)
@@ -82,7 +81,7 @@ internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
         trace?.painted(true)
     }, verticalAlignment = Alignment.CenterVertically) {
         val prefs = Appearance.current
-        LazyRow(Modifier.weight(1f).fillMaxHeight().pointerInput(prefs.doubleNew) {
+        LazyRow(Modifier.weight(1f).fillMaxHeight().dropStrip(group, list).pointerInput(prefs.doubleNew) {
             if (prefs.doubleNew) detectTapGestures(onDoubleTap = { at ->
                 if (list.layoutInfo.visibleItemsInfo.none { at.x >= it.offset && at.x < it.offset + it.size }) newTab()
             })
@@ -139,19 +138,7 @@ internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
                                     }
                                 }
                             }
-                        }.pointerInput(tab) {
-                            var delta = 0f
-                            detectHorizontalDragGestures(onDragStart = { delta = 0f }) { change, dx ->
-                                change.consume()
-                                delta += dx
-                                if (abs(delta) > size.width * .6f) {
-                                    val i = tabs.indexOf(tab)
-                                    val to = i + if (delta > 0) 1 else -1
-                                    if (i >= 0 && to in tabs.indices) tabs.add(to, tabs.removeAt(i))
-                                    delta = 0f
-                                }
-                            }
-                        }.combinedClickable(interactionSource = interaction, indication = null,
+                        }.dragTab(group, tab).combinedClickable(interactionSource = interaction, indication = null,
                             onClick = { ws.focusGroup(group, tab) }, onDoubleClick = {
                                 if (prefs.doubleClose) close()
                                 else { ws.focusGroup(group, tab); tab.preview = false; tab.pinned = true }

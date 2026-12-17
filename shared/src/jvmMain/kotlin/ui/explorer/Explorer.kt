@@ -124,11 +124,6 @@ internal fun Explorer(ws: Workspace) {
                 Label(base.name.ifBlank { base.toString() }, Modifier.weight(1f).padding(start = 6.dp), bold = true)
                 IconButton("ellipsis", "项目操作") { tree.selected = emptySet(); menu = IntOffset.Zero }
             }
-            if (tree.error.isNotEmpty()) {
-                val dismiss = remember { MutableInteractionSource() }
-                Label(tree.error, Modifier.padding(horizontal = 4.dp).choiceSurface(dismiss)
-                    .clickable(dismiss, indication = null) { tree.error = "" }.padding(4.dp), Color(0xFFA43C36))
-            }
             if (prefs.stickyTree) {
                 val ancestors by remember(tree, base) { derivedStateOf {
                     val first = tree.rows.getOrNull(list.firstVisibleItemIndex)
@@ -307,7 +302,7 @@ internal fun Explorer(ws: Workspace) {
                             ButtonText(action, primary = true) { exit.finish {
                                 if (skip) scope.launch {
                                     runCatching { Appearance.save(Appearance.current.change("confirmDrag", "false")) }
-                                        .onFailure { tree.error = "无法记住选择" }
+                                        .onFailure { ws.message("无法记住选择") }
                                 }
                                 tree.paste(target, true, move)
                             } }

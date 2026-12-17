@@ -10,7 +10,7 @@ internal fun Editor.sendRequest() {
     val file = doc.file
     val cursor = doc.caret
     if (file.size > FULL_ANALYSIS_LIMIT) return workspace.message("HTTP 请求文件不能超过 2 MiB")
-    status = "正在发送 HTTP 请求…"
+    workspace.message("正在发送 HTTP 请求…")
     request = workspace.scope.launch {
         try {
             val loaded = withContext(Dispatchers.IO) {
@@ -62,8 +62,8 @@ internal fun Editor.sendRequest() {
             tab.virtualName = "HTTP 响应"
             workspace.register(tab)
             workspace.activate(tab)
-            status = "已收到 HTTP 响应"
+            workspace.message("已收到 HTTP 响应")
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { status = "请求失败：" + e.message.orEmpty() }
+        catch (e: Exception) { workspace.message("请求失败：" + e.message.orEmpty()) }
     }
 }

@@ -21,7 +21,10 @@ import com.helloluckyhuang.mytextediter.text.Encoding
 import com.helloluckyhuang.mytextediter.ui.components.*
 import java.nio.charset.Charset
 import java.nio.file.Path
-import kotlinx.coroutines.delay
+import com.helloluckyhuang.mytextediter.workspace.Workspace
+import com.helloluckyhuang.mytextediter.settings.Appearance
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 private val languages = linkedMapOf(
     "plaintext" to "纯文本", "c" to "C", "cpp" to "C++", "csharp" to "C#", "css" to "CSS",
@@ -171,18 +174,30 @@ private fun LockIcon(locked: Boolean) {
 private fun checked(value: Boolean) = if (value) "✓" else ""
 
 @Composable
-internal fun StatusBar(e: Editor) {
-    val doc = e.doc
-    val message = e.status
-    LaunchedEffect(message, e.busy) {
-        if (!e.busy && message.isNotEmpty()) {
-            delay(4500)
-            if (e.status == message) e.status = ""
+internal fun StatusBar(ws: Workspace) {
+    val e = ws.active
+    val quiet = Appearance.current.quietNotifications
+    Row(Modifier.fillMaxWidth().height(29.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            if (e != null) key(e.doc) { DocumentStatus(e) }
+        }
+        IconButton(if (quiet) "bell-off" else "bell", if (quiet) "关闭静默模式" else "开启静默模式", quiet) {
+            ws.scope.launch {
+                try {
+                    Appearance.save(Appearance.current.change("quietNotifications", (!quiet).toString()))
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { ws.message("无法保存静默设置：" + e.message.orEmpty()) }
+            }
+            ws.refocus()
         }
     }
-    Row(Modifier.fillMaxWidth().height(29.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (message.isEmpty()) Breadcrumbs(e, Modifier.weight(1f))
-        else Label(message, Modifier.weight(1f).padding(start = 7.dp))
+}
+
+@Composable
+private fun DocumentStatus(e: Editor) {
+    val doc = e.doc
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Breadcrumbs(e, Modifier.weight(1f))
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             e.code?.let { client ->
                 Item("下一条诊断", click = { client.nextProblem() }) { Label(client.badge, color = Accent) }
@@ -190,14 +205,14 @@ internal fun StatusBar(e: Editor) {
             PositionItem(e)
             Options(e, "换行符 · 保存时转换", endings.getValue(doc.eol)) {
                 endings.map { (value, name) -> Command(name, checked(doc.eol == value)) {
-                    doc.enqueue { if (!doc.readOnly) doc.eol = value else e.status = "请先解除只读" }
+                    doc.enqueue { if (!doc.readOnly) doc.eol = value else e.workspace.message("请先解除只读") }
                 } }
             }
             Options(e, "编码 · 保存时转换", doc.outputEncoding.label) {
                 listOf(Encoding(Charsets.UTF_8, 0), Encoding(Charsets.UTF_8, 3), Encoding(Charsets.UTF_16LE, 2),
                     Encoding(Charsets.UTF_16BE, 2), Encoding(Charset.forName("GBK"), 0)).map { format ->
                     Command(format.label, checked(doc.outputEncoding == format)) {
-                        doc.enqueue { if (!doc.readOnly) doc.outputEncoding = format else e.status = "请先解除只读" }
+                        doc.enqueue { if (!doc.readOnly) doc.outputEncoding = format else e.workspace.message("请先解除只读") }
                     }
                 }
             }
