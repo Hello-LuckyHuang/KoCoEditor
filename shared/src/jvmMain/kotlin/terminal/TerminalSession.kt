@@ -53,8 +53,14 @@ internal fun gitBashPath(): Path? {
 
 internal class Screen(val lines: List<TerminalLine>, val x: Int, val y: Int, val history: Int, val back: Int)
 
-internal class TerminalSession(val id: Int, val shell: Shell, val directory: Path) : TerminalDisplay, TerminalOutputStream, com.helloluckyhuang.mytextediter.workspace.DockTab {
-    val name get() = "${shell.label} $id"
+internal class TerminalSession(val id: Int, val shell: Shell, val directory: Path,
+    val project: Path? = null, private val profile: TerminalProfile = TerminalProfile(shell),
+    val restored: List<String>? = null, val label: String = profile.label
+) : TerminalDisplay, TerminalOutputStream, com.helloluckyhuang.mytextediter.workspace.DockTab {
+    val name get() = "$label $id" + if (restored != null) " · 上次输出" else ""
+    val running get() = process?.isAlive == true
+    var programCursor by mutableStateOf<CursorShape?>(null)
+        private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val redraw = Channel<Unit>(Channel.CONFLATED)
     private val input = Channel<ByteArray>(Channel.UNLIMITED)
@@ -68,7 +74,7 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
     @Volatile private var cursorShown = true
     @Volatile private var bracketed = false
     private val back = AtomicInteger()
-    @Volatile private var caption = shell.label
+    @Volatile private var caption = label
     @Volatile private var process: PtyProcess? = null
     private val terminal = JediTerminal(this, buffer, styles)
     var screen by mutableStateOf(Screen(emptyList(), 0, -1, 0, 0))
@@ -82,9 +88,23 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
         terminal.setTerminalOutput(this)
         buffer.addModelListener { redraw.trySend(Unit) }
         scope.launch {
+            var columns = 0
+            var wrapped = emptyList<TerminalLine>()
             for (event in redraw) {
                 delay(16)
                 if (!displayed) continue
+                if (restored != null) {
+                    val size = restoredSize
+                    if (columns != size.columns) {
+                        columns = size.columns
+                        wrapped = wrapOutput(restored, columns)
+                    }
+                    val count = minOf(wrapped.size, size.rows)
+                    val history = wrapped.size - count
+                    val offset = back.updateAndGet { it.coerceIn(0, history) }
+                    screen = Screen(wrapped.subList(history - offset, wrapped.size - offset), 0, -1, history, offset)
+                    continue
+                }
                 buffer.lock()
                 val frame = try {
                     val history = buffer.historyLinesCount
@@ -97,6 +117,10 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
+                if (restored != null) {
+                    status = "上次输出 · 只读"
+                    return@launch
+                }
                 val size = sizes.receive()
                 val folder = if (Files.isRegularFile(directory)) directory.toAbsolutePath().parent else directory
                 require(folder != null && Files.isDirectory(folder)) { "终端工作目录不存在" }
@@ -106,13 +130,13 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
                     environment["CHERE_INVOKING"] = "1"
                     environment["MSYSTEM"] = "MINGW64"
                 }
-                val pty = PtyProcessBuilder().setCommand(shell.command())
+                val pty = PtyProcessBuilder().setCommand(profile.command?.toTypedArray() ?: shell.command())
                     .setDirectory(folder.toString()).setEnvironment(environment)
                     .setUseWinConPty(true).setInitialColumns(size.columns).setInitialRows(size.rows).start()
                 process = pty
                 ensureActive()
                 val tty = object : ProcessTtyConnector(pty, Charsets.UTF_8) {
-                    override fun getName() = shell.label
+                    override fun getName() = label
                 }
                 terminal.resize(size, RequestOrigin.User)
                 status = ""
@@ -168,7 +192,30 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
             scrollTo(0)
         }
     }
-    fun resize(columns: Int, rows: Int) { sizes.trySend(TermSize(columns, rows)) }
+    @Volatile private var restoredSize = TermSize(80, 24)
+    fun resize(columns: Int, rows: Int) {
+        if (restored == null) sizes.trySend(TermSize(columns, rows))
+        else {
+            restoredSize = TermSize(columns, rows)
+            redraw.trySend(Unit)
+        }
+    }
+
+    fun recentOutput(): List<String> {
+        restored?.let { return it }
+        buffer.lock()
+        return try {
+            ((-buffer.historyLinesCount).coerceAtLeast(buffer.height - 300) until buffer.height)
+                .map { row ->
+                    buildString {
+                        for (entry in buffer.getLine(row).entries) {
+                            if (entry.isNul || entry.style.hasOption(TextStyle.Option.HIDDEN)) append(" ".repeat(entry.length))
+                            else append(entry.text.toString().replace('\u0000', ' '))
+                        }
+                    }.trimEnd().take(600)
+                }.dropLastWhile { it.isBlank() }
+        } finally { buffer.unlock() }
+    }
     fun scroll(lines: Int) {
         back.updateAndGet { (it + lines).coerceIn(0, screen.history) }
         redraw.trySend(Unit)
@@ -201,7 +248,7 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
     override fun setWindowTitle(windowTitle: String) { caption = windowTitle }
     override fun getSelection(): TerminalSelection? = null
     override fun ambiguousCharsAreDoubleWidth() = false
-    override fun setCursorShape(cursorShape: CursorShape?) = Unit
+    override fun setCursorShape(cursorShape: CursorShape?) { this.programCursor = cursorShape }
     override fun scrollArea(top: Int, size: Int, dy: Int) {
         // JediTerm moves rows into history only for upward scrolls starting at row 1.
         // Count rows even when the history ring is full and its size no longer grows.
@@ -212,4 +259,20 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
     override fun terminalMouseModeSet(mode: MouseMode) = Unit
     override fun setMouseFormat(format: MouseFormat) = Unit
     override fun beep() = Unit
+}
+
+private fun wrapOutput(lines: List<String>, columns: Int): List<TerminalLine> = buildList {
+    for (line in lines) {
+        var start = 0
+        do {
+            var end = minOf(start + columns.coerceAtLeast(2), line.length)
+            // Keep UTF-16 pairs and JediTerm's double-width cells together.
+            if (end < line.length && (line[end].isLowSurrogate() ||
+                    line[end] == com.jediterm.terminal.util.CharUtils.DWC)) end--
+            val part = line.substring(start, end)
+            add(TerminalLine(TerminalLine.TextEntry(TextStyle(), CharBuffer(part.toCharArray(), 0, part.length)))
+                .apply { isWrapped = end < line.length })
+            start = end
+        } while (start < line.length)
+    }
 }

@@ -31,6 +31,8 @@ import com.helloluckyhuang.mytextediter.ui.editor.ScrollTrack
 import com.jediterm.terminal.TerminalColor
 import com.jediterm.terminal.TextStyle.Option
 import com.jediterm.terminal.util.CharUtils
+import com.jediterm.terminal.CursorShape
+import kotlinx.coroutines.delay
 import java.awt.Cursor
 import kotlin.math.*
 
@@ -39,7 +41,7 @@ internal fun TerminalPanel(ws: Workspace, limit: Dp) {
     val panel = ws.terminal
     val density = LocalDensity.current.density
     // ConPTY/JediTerm require at least two rows, including at the largest font size.
-    val minimum = 44f + 2 * with(LocalDensity.current) { (Appearance.current.size.coerceIn(11, 22) + 7).sp.toDp().value }
+    val minimum = 44f + 2 * with(LocalDensity.current) { ((Appearance.current.terminalSize.toIntOrNull() ?: 12).coerceIn(8, 32) + 7).sp.toDp().value }
     val minHeight = max(96f, minimum)
     val h = panel.height.coerceIn(minHeight, limit.value.coerceAtLeast(minHeight))
     val interaction = remember { MutableInteractionSource() }
@@ -200,14 +202,24 @@ internal fun DrawScope.drawTerminalCursor(color: Color, x: Int, y: Int, width: I
 
 @Suppress("DEPRECATION")
 @Composable
+@OptIn(ExperimentalTextApi::class)
 private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, modifier: Modifier) {
     val screen = session.screen
     val fg = InkColor
     val bg = EditorSurface
     val dark = Palette.dark
     val output = remember(screen, fg, bg, dark) { screen.render(fg, bg, dark) }
-    val font = Appearance.current.size.coerceIn(11, 22)
-    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = font.sp, lineHeight = (font + 5).sp,
+    val font = (Appearance.current.terminalSize.toIntOrNull() ?: 12).coerceIn(8, 32)
+    val settings = Appearance.current
+    val name = settings.terminalFont.trim().trim('"').takeUnless { it.isBlank() || it == "跟随编辑器" } ?: settings.font
+    val family = remember(name) {
+        runCatching {
+            if ('\\' in name || '/' in name) FontFamily(androidx.compose.ui.text.platform.Font(java.io.File(name)))
+            else FontFamily(name)
+        }.getOrDefault(FontFamily.Monospace)
+    }
+    val weight = (settings.terminalWeight.toIntOrNull() ?: settings.weight.toIntOrNull() ?: 400).coerceIn(100, 900)
+    val style = TextStyle(fontFamily = family, fontWeight = FontWeight(weight), fontSize = font.sp, lineHeight = (font + 5).sp,
         textDirection = TextDirection.Ltr, color = fg)
     val measure = rememberTextMeasurer(cacheSize = 256)
     val metrics = remember(measure, style) { TerminalMetrics(measure, style) }
@@ -222,12 +234,13 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
     val clipboard = LocalClipboardManager.current
     var menu by remember { mutableStateOf<IntOffset?>(null) }
     var selection by remember { mutableStateOf(TextRange.Zero) }
-    fun copy() {
+    fun copy(keep: Boolean = false) {
         if (selection.collapsed) return
         clipboard.setText(AnnotatedString(screen.copyText(output.text, selection)))
-        selection = TextRange.Zero
+        if (!keep) selection = TextRange.Zero
     }
-    fun paste() { clipboard.getText()?.text?.let(session::paste) }
+    val latestCopy by rememberUpdatedState(::copy)
+    fun paste() { if (!session.ended) clipboard.getText()?.text?.let(session::paste) }
     LaunchedEffect(panel.focus) {
         if (panel.requested === session) {
             withFrameNanos { }
@@ -253,10 +266,21 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
         return row.start + row.layout.getOffsetForPosition(Offset(position.x, row.layout.size.height / 2f))
     }
     val cursor = Accent
+    val shape = session.programCursor
+    val blink = shape?.isBlinking ?: settings.terminalBlink
+    val blinkOn = remember { mutableStateOf(true) }
+    LaunchedEffect(focused, blink, screen.x, screen.y, session.ended) {
+        blinkOn.value = true
+        if (focused && blink && screen.y >= 0 && !session.ended) while (true) {
+            delay(530)
+            blinkOn.value = !blinkOn.value
+        }
+    }
     Box(modifier.clipToBounds().onSizeChanged { viewport = it }.pointerHoverIcon(PointerIcon.Text)
         .onPreviewKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown || input.composition != null) false
             else when {
+                e.isCtrlPressed && e.key == Key.Insert -> { copy(); true }
                 e.isCtrlPressed && !e.isAltPressed && e.key == Key.C && (!selection.collapsed || e.isShiftPressed) -> { copy(); true }
                 e.isCtrlPressed && !e.isAltPressed && e.key == Key.V || e.isShiftPressed && e.key == Key.Insert -> { paste(); true }
                 e.isShiftPressed && e.key == Key.PageUp -> { session.scroll(screen.lines.size); true }
@@ -289,6 +313,7 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
         Canvas(Modifier.fillMaxSize().pointerInput(session, metrics) {
             awaitPointerEventScope {
                 var anchor = 0
+                var selecting = false
                 while (true) {
                     val event = awaitPointerEvent()
                     val p = event.changes.firstOrNull() ?: continue
@@ -302,8 +327,17 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
                             if (panel.requested !== session) panel.select(session)
                             focus.requestFocus()
                             anchor = hit(p.position)
-                            if (event.buttons.isSecondaryPressed) menu = IntOffset(p.position.x.roundToInt(), p.position.y.roundToInt())
-                            else selection = TextRange(anchor)
+                            selecting = event.buttons.isPrimaryPressed
+                            if (event.buttons.isSecondaryPressed) {
+                                if (event.keyboardModifiers.isAltPressed || Appearance.current.terminalRightClick != "复制或粘贴")
+                                    menu = IntOffset(p.position.x.roundToInt(), p.position.y.roundToInt())
+                                else if (selection.collapsed) paste() else latestCopy(false)
+                            } else if (selecting) selection = TextRange(anchor)
+                            p.consume()
+                        }
+                        event.type == PointerEventType.Release && selecting -> {
+                            selecting = false
+                            if (Appearance.current.terminalCopy && !selection.collapsed) latestCopy(true)
                             p.consume()
                         }
                         p.pressed && event.buttons.isPrimaryPressed -> {
@@ -314,16 +348,31 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
                 }
             }
         }) {
-            if (focused && caretRow != null && !session.ended && input.composition == null)
-                drawTerminalCursor(cursor, x, y, caretWidth, metrics.height)
+            if (focused && blinkOn.value && caretRow != null && !session.ended && input.composition == null) {
+                val kind = when (shape) {
+                    CursorShape.BLINK_BLOCK, CursorShape.STEADY_BLOCK -> "方块"
+                    CursorShape.BLINK_VERTICAL_BAR, CursorShape.STEADY_VERTICAL_BAR -> "竖线"
+                    CursorShape.BLINK_UNDERLINE, CursorShape.STEADY_UNDERLINE -> "下划线"
+                    null -> settings.terminalCursor
+                }
+                val width = metrics.cell.roundToInt()
+                when (kind) {
+                    "竖线" -> drawTerminalCursor(cursor, x, y, caretWidth, metrics.height)
+                    "下划线" -> drawTerminalCursor(cursor, x, y + metrics.height - caretWidth, width, caretWidth)
+                    else -> drawTerminalCursor(cursor.copy(alpha = .55f), x, y, width, metrics.height)
+                }
+            }
         }
         menu?.let { at ->
-            CommandPopup(at, listOf(
-                Command("复制", "Ctrl+Shift+C", ::copy),
-                Command("粘贴", "Ctrl+Shift+V", ::paste),
-                Command("全选当前屏幕") { selection = TextRange(0, output.length) },
-                Command("清除滚动历史") { session.clearHistory() }
-            )) { menu = null; focus.requestFocus() }
+            CommandPopup(at, buildList {
+                add(Command("复制", "Ctrl+Shift+C") { copy() })
+                if (!session.ended) add(Command("粘贴", "Ctrl+Shift+V", ::paste))
+                add(Command("全选当前屏幕") {
+                    selection = TextRange(0, output.length)
+                    if (settings.terminalCopy) copy(true)
+                })
+                if (session.restored == null) add(Command("清除滚动历史") { session.clearHistory() })
+            }) { menu = null; focus.requestFocus() }
         }
     }
 }

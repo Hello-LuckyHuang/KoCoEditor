@@ -34,6 +34,10 @@ import kotlinx.coroutines.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
+import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.mytextediter.settings.EditorSettings
+import com.helloluckyhuang.mytextediter.app.Prompt
+import com.jediterm.terminal.CursorShape
 
 class TerminalSessionTest {
     private fun TerminalSession.lines() = screen.lines.map { it.text.replace("\uE000", "").trimEnd() }
@@ -63,6 +67,98 @@ class TerminalSessionTest {
         } finally {
             session.close()
             runBlocking { session.await("session shutdown") { ended } }
+            Files.deleteIfExists(dir)
+        }
+    }
+
+    @Test fun terminalPreferencesRoundTrip() {
+        val defaults = EditorSettings()
+        assertEquals("系统默认", defaults.terminalShell)
+        assertEquals(Path.of(System.getProperty("user.home")), terminalDirectory(defaults.terminalDirectory))
+        assertEquals("方块", defaults.terminalCursor)
+        assertTrue(defaults.terminalBlink && defaults.terminalConfirm && defaults.terminalRestore)
+        assertFalse(defaults.terminalPriority || defaults.terminalCopy)
+        assertEquals("显示菜单", defaults.terminalRightClick)
+        assertEquals("12", defaults.terminalSize)
+        assertEquals(Shell.GitBash, terminalProfile("Git Bash").shell)
+        assertEquals(Shell.PowerShell, terminalProfile("powershell").shell)
+        val home = Path.of(System.getProperty("user.home"))
+        val exe = home.resolve("Program Files").resolve("shell.exe")
+        assertEquals(listOf(exe.toString(), "-a", "b c"), terminalProfile("\"$exe\" -a \"b c\"").command)
+        assertFails { terminalProfile("\"$exe") }
+        assertFails { validateTerminalSettings(defaults.change("terminalSize", "33")) }
+        assertFails { validateTerminalSettings(defaults.change("terminalWeight", "99")) }
+        val changed = defaults.change("terminalShell", "CMD").change("terminalSize", "32")
+            .change("terminalWeight", "700").change("terminalRestore", "false")
+            .change("terminalFont", "Consolas").change("terminalRightClick", "复制或粘贴")
+        validateTerminalSettings(changed)
+        val path = Files.createTempFile("terminal", ".properties")
+        try {
+            runBlocking { Appearance.export(path, changed) }
+            assertEquals(changed, Appearance.read(path))
+        } finally { Files.deleteIfExists(path) }
+    }
+
+    @Test fun restoredOutputIsLocalReadOnlyAndScrollable() {
+        val dir = Files.createTempDirectory("terminal-history")
+        val history = TerminalHistory(dir)
+        val text = List(50) { "命令 $it" }
+        val outputs = listOf(TerminalOutput("CMD", text), TerminalOutput("PowerShell", listOf("echo sample")))
+        history.save(dir, outputs)
+        assertEquals(outputs, history.read(dir))
+        assertTrue(history.read(dir.resolve("other")).isEmpty())
+        val session = TerminalSession(1, Shell.Cmd, dir, restored = history.read(dir).first().lines)
+        try {
+            session.display(true)
+            session.resize(60, 10)
+            runBlocking {
+                session.await("restored") { lines() == text.takeLast(10) }
+                assertFalse(session.running)
+                assertTrue(session.ended)
+                session.scrollTo(40)
+                session.await("history") { lines() == text.take(10) }
+                session.resize(60, 20)
+                session.await("resized") { lines() == text.take(20) }
+                session.resize(3, 20)
+                session.scrollTo(0)
+                session.await("reflow") { screen.lines.any { it.isWrapped } && lines().last() == "49" }
+            }
+        } finally {
+            session.close()
+            history.save(dir, emptyList())
+            Files.deleteIfExists(dir)
+        }
+    }
+
+    @Test fun customShellAndCloseConfirmation() {
+        if (!System.getProperty("os.name").startsWith("Windows")) return
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val ws = Workspace(scope, loadDocument(null), {}, {})
+        val dir = Files.createTempDirectory("terminal custom ")
+        val profile = terminalProfile("\"" + Shell.Cmd.command().first() + "\" /d")
+        val session = TerminalSession(1, profile.shell, dir, profile = profile)
+        ws.groups.bottom.add(session)
+        try {
+            session.display(true)
+            session.resize(90, 12)
+            runBlocking { session.await("custom cmd") { lines().any { it.endsWith(">") } } }
+            session.setCursorShape(CursorShape.STEADY_UNDERLINE)
+            assertEquals(CursorShape.STEADY_UNDERLINE, session.programCursor)
+            session.setCursorShape(null)
+            assertNull(session.programCursor)
+            assertTrue(session.recentOutput().any { it.endsWith(">") })
+            ws.terminal.kill(session)
+            if (Appearance.current.terminalConfirm) {
+                assertTrue(session.running)
+                val prompt = assertIs<Prompt.Exit>(ws.prompt)
+                prompt.next()
+            }
+            assertTrue(ws.groups.bottom.items.isEmpty())
+        } finally {
+            ws.dispose()
+            scope.cancel()
+            session.close()
+            runBlocking { session.await("closed") { ended } }
             Files.deleteIfExists(dir)
         }
     }

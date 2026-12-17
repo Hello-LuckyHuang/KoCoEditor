@@ -10,6 +10,18 @@ internal data class EditorSettings(val font: String = DEFAULT_FONT, val size: In
     val showWhitespace: Boolean = false,
     val extra: Map<String, String> = emptyMap()
 ) {
+    val terminalShell get() = extra["terminalShell"] ?: "系统默认"
+    val terminalDirectory get() = extra["terminalDirectory"] ?: "用户主目录"
+    val terminalFont get() = extra["terminalFont"] ?: "跟随编辑器"
+    val terminalSize get() = extra["terminalSize"] ?: "12"
+    val terminalWeight get() = extra["terminalWeight"] ?: "跟随编辑器"
+    val terminalCursor get() = extra["terminalCursor"] ?: "方块"
+    val terminalBlink get() = extra["terminalBlink"]?.toBooleanStrictOrNull() ?: true
+    val terminalCopy get() = extra["terminalCopy"]?.toBooleanStrictOrNull() ?: false
+    val terminalRightClick get() = extra["terminalRightClick"] ?: "显示菜单"
+    val terminalConfirm get() = extra["terminalConfirm"]?.toBooleanStrictOrNull() ?: true
+    val terminalRestore get() = extra["terminalRestore"]?.toBooleanStrictOrNull() ?: true
+    val terminalPriority get() = extra["terminalPriority"]?.toBooleanStrictOrNull() ?: false
     fun change(key: String, value: String) = copy(extra = extra + (key to value))
     val restore get() = extra["restore"]?.toBooleanStrictOrNull() ?: true
     val startPage get() = extra["startPage"] ?: "开始页"

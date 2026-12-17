@@ -14,6 +14,7 @@ internal val sessionFile by lazy {
 }
 
 internal suspend fun Workspace.storeSession() {
+    terminal.store()
     val dir = root
     val data = Properties()
     data["root"] = dir?.toString().orEmpty()

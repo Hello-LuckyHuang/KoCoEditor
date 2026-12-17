@@ -50,7 +50,7 @@ internal sealed interface Prompt {
     data class Palette(val mode: PaletteMode) : Prompt
     data class Project(val clone: Boolean) : Prompt
     data class Folder(val path: Path, val dropping: Boolean, val nextFolder: (String) -> Unit) : Prompt
-    data class Exit(val next: () -> Unit) : Prompt
+    data class Exit(val message: String = "确定关闭此窗口和其中的所有标签页？", val action: String = "关闭窗口", val next: () -> Unit) : Prompt
     data class Confirm(val next: () -> Unit) : Prompt
     data class Choose(val save: Boolean, val folder: Boolean = false, val accept: (Path) -> Unit) : Prompt
     data class Configure(val server: Boolean, val initial: String) : Prompt

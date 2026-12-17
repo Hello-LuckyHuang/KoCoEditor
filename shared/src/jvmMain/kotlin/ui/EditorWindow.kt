@@ -201,7 +201,11 @@ internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) 
         if (!ws.blocked && it.type == KeyEventType.KeyDown && it.isCtrlPressed && it.key == Key.Grave) {
             if (it.isShiftPressed) ws.terminal.open() else ws.terminal.toggle()
             true
-        } else !ws.terminal.focused && ws.key(it)
+        } else if (ws.terminal.focused && !ws.blocked && it.type == KeyEventType.KeyDown && it.isCtrlPressed &&
+            (it.key == Key.F4 || it.key == Key.W && !prefs.terminalPriority && !it.isShiftPressed)) {
+            ws.terminal.focusedSession?.let(ws.terminal::kill)
+            true
+        } else (!ws.terminal.focused || !prefs.terminalPriority) && ws.key(it)
     }.onKeyEvent { !ws.terminal.focused && editor?.key(it, false) == true }) {
         EditorCaptionBar(ws, trace)
         Row(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp, start = 6.dp, end = 6.dp, bottom = 2.dp)) {

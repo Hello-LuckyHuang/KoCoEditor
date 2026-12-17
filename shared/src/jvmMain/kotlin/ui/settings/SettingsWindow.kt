@@ -54,7 +54,7 @@ import org.jetbrains.skia.FontMgr
 
 private enum class SettingsPage(val title: String) {
     General("通用"), Appearance("外观"), Font("编辑器字体"), Editing("编辑器"), Code("代码辅助"),
-    Files("文件"), Format("格式化"), Server("语言服务器"), Keys("快捷键")
+    Files("文件"), Format("格式化"), Terminal("终端"), Server("语言服务器"), Keys("快捷键")
 }
 
 private class Option(
@@ -69,6 +69,20 @@ private class Choice(val page: SettingsPage, val section: String, val title: Str
                      val hint: String, val values: List<String>, val read: (EditorSettings) -> String)
 
 private val choices = listOf(
+    Choice(SettingsPage.Terminal, "Shell", "默认 Shell", "terminalShell",
+        "可输入 PowerShell、CMD、Git Bash 或程序绝对路径及参数。含空格的路径请加双引号。", emptyList(), EditorSettings::terminalShell),
+    Choice(SettingsPage.Terminal, "Shell", "启动目录", "terminalDirectory",
+        "未打开项目时使用。可填写目录绝对路径。", emptyList(), EditorSettings::terminalDirectory),
+    Choice(SettingsPage.Terminal, "字体", "字体", "terminalFont",
+        "可填写等宽字体名称或字体文件路径。", emptyList(), EditorSettings::terminalFont),
+    Choice(SettingsPage.Terminal, "字体", "字号", "terminalSize",
+        "终端字号，范围为 8–32。", (8..32).map { it.toString() }, EditorSettings::terminalSize),
+    Choice(SettingsPage.Terminal, "字体", "字重", "terminalWeight",
+        "范围为 100–900。", listOf("跟随编辑器") + (100..900 step 100).map { it.toString() }, EditorSettings::terminalWeight),
+    Choice(SettingsPage.Terminal, "光标", "光标样式", "terminalCursor",
+        "终端程序未指定形状时使用。", listOf("竖线", "方块", "下划线"), EditorSettings::terminalCursor),
+    Choice(SettingsPage.Terminal, "行为", "右键单击", "terminalRightClick",
+        "复制或粘贴模式下，有选区时复制，否则粘贴。按住 Alt 可显示菜单。", listOf("显示菜单", "复制或粘贴"), EditorSettings::terminalRightClick),
     Choice(SettingsPage.General, "语言", "界面语言", "uiLanguage",
         "菜单、设置项与主要操作。", listOf("跟随系统", "简体中文", "English"), EditorSettings::uiLanguage),
     Choice(SettingsPage.Files, "路径与过滤", "拖入目录", "folderDrop",
@@ -152,6 +166,16 @@ private val choices = listOf(
 )
 
 private val options = listOf(
+    Option(SettingsPage.Terminal, "光标", "光标闪烁",
+        "终端程序指定闪烁方式时，以程序为准。", "terminalBlink", EditorSettings::terminalBlink) { change("terminalBlink", it.toString()) },
+    Option(SettingsPage.Terminal, "行为", "选中时复制",
+        "选中文字后自动复制到剪贴板。", "terminalCopy", EditorSettings::terminalCopy) { change("terminalCopy", it.toString()) },
+    Option(SettingsPage.Terminal, "行为", "关闭前确认",
+        "关闭仍有程序运行的终端前先确认。", "terminalConfirm", EditorSettings::terminalConfirm) { change("terminalConfirm", it.toString()) },
+    Option(SettingsPage.Terminal, "行为", "恢复上次的输出",
+        "重新打开项目时显示各终端最近的输出。内容以明文保存在本机。", "terminalRestore", EditorSettings::terminalRestore) { change("terminalRestore", it.toString()) },
+    Option(SettingsPage.Terminal, "行为", "终端应用优先",
+        "优先将快捷键交给终端程序，终端管理和复制、粘贴除外。", "terminalPriority", EditorSettings::terminalPriority) { change("terminalPriority", it.toString()) },
     Option(SettingsPage.Format, "保存时", "修复问题",
         "格式化前运行修复工具。只在可信项目中启用。", "fixSave", EditorSettings::fixSave) { change("fixSave", it.toString()) },
     Option(SettingsPage.Format, "保存时", "格式化",
@@ -363,6 +387,9 @@ internal fun SettingsWindow(ws: Workspace) {
         saving = true
         scope.launch {
             try {
+                withContext(Dispatchers.IO) {
+                    com.helloluckyhuang.mytextediter.terminal.validateTerminalSettings(settings)
+                }
                 Appearance.save(settings, backup = imported)
                 ws.tabs.forEach { tab ->
                     tab.resetZoom()
@@ -441,8 +468,8 @@ internal fun SettingsWindow(ws: Workspace) {
                         if (exporting) Appearance.export(path, draft.copy(size = preview))
                         else {
                             draft = withContext(Dispatchers.IO) { Appearance.read(path) }
-                            draft = draft.copy(extra = (draft.extra - setOf("formatters", "fixers", "formatSave", "fixSave", "autoLsp")) +
-                                original.extra.filterKeys { it in setOf("formatters", "fixers", "formatSave", "fixSave", "autoLsp") })
+                            val localTools = setOf("formatters", "fixers", "formatSave", "fixSave", "autoLsp", "terminalShell")
+                            draft = draft.copy(extra = (draft.extra - localTools) + original.extra.filterKeys { it in localTools })
                             resetId++
                             imported = true
                             setSize(draft.size)
@@ -561,13 +588,20 @@ internal fun SettingsWindow(ws: Workspace) {
                                                     if (text != entry.read(draft)) update(text)
                                                 }
                                             }
-                                            Field(input, SettingFieldSize)
+                                            val presets = when (entry.id) {
+                                                "terminalShell" -> listOf("系统默认") + com.helloluckyhuang.mytextediter.terminal.Shell.entries.map { it.label }
+                                                "terminalFont" -> listOf("跟随编辑器") + fonts
+                                                "terminalDirectory" -> listOf("用户主目录")
+                                                else -> emptyList()
+                                            }
+                                            if (presets.isEmpty()) Field(input, SettingFieldSize)
+                                            else SettingDropdown(value, presets, input) { input.setTextAndPlaceCursorAtEnd(it) }
                                         } else {
                                             val prefix = "theme.${entry.id}."
                                             val themes = if (entry.id == "light" || entry.id == "dark")
                                                 draft.extra.keys.filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }
                                             else emptyList()
-                                            SettingDropdown(value, entry.values + themes, ::update)
+                                            SettingDropdown(value, entry.values + themes, change = ::update)
                                         }
                                     }
                                 }

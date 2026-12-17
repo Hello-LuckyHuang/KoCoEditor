@@ -3,6 +3,7 @@ package com.helloluckyhuang.mytextediter.ui
 import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
@@ -83,7 +84,8 @@ fun launchEditor(args: Array<String>) {
             MiuixWindow(
                 properties = frame,
                 onCloseRequest = workspace::closeWindow,
-                onPreviewKeyEvent = { !workspace.terminal.focused && (bindings.handle(it, workspace) || shift.handle(it, workspace)) },
+                onPreviewKeyEvent = { (!workspace.terminal.focused || !it.reservedForTerminal()) &&
+                    (bindings.handle(it, workspace) || shift.handle(it, workspace)) },
                 state = windowState,
                 title = workspace.active?.title ?: NAME, icon = AppIcon
             ) {
@@ -116,3 +118,7 @@ fun launchEditor(args: Array<String>) {
         }
     }
 }
+
+private fun KeyEvent.reservedForTerminal() = Appearance.current.terminalPriority ||
+    isCtrlPressed && (key == Key.C || key == Key.V || key == Key.Grave || key == Key.F4 || key == Key.W) ||
+    key == Key.Insert && (isCtrlPressed || isShiftPressed)

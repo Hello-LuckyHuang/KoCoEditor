@@ -100,7 +100,7 @@ internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
                             drag = Modifier.dragTab(group, tab), closeLabel = "关闭 ${tab.name}",
                             onSelect = { ws.terminal.select(tab) }, onClose = { ws.terminal.kill(tab) }) {
                             Icon("terminal", if (selected) Accent else Muted)
-                            Label(tab.name + if (tab.ended) " · 已退出" else "",
+                            Label(tab.name + if (tab.ended && tab.restored == null) " · 已退出" else "",
                                 color = if (selected) InkColor else Muted, bold = selected)
                         }
                     }
@@ -143,7 +143,7 @@ internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
             }
         }
         if (bottom) {
-            IconButton("plus", "新建 PowerShell") { ws.terminal.open() }
+            IconButton("plus", "新建终端") { ws.terminal.open() }
             Box {
                 var expanded by remember { mutableStateOf(false) }
                 IconButton("chevron-down", "选择终端类型", active = expanded) { expanded = !expanded }

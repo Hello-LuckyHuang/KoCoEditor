@@ -99,7 +99,8 @@ private object BelowField : PopupPositionProvider {
 }
 
 @Composable
-internal fun SettingDropdown(value: String, values: List<String>, change: (String) -> Unit) {
+internal fun SettingDropdown(value: String, values: List<String>,
+    input: androidx.compose.foundation.text.input.TextFieldState? = null, change: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val hover by interaction.collectIsHoveredAsState()
@@ -110,7 +111,12 @@ internal fun SettingDropdown(value: String, values: List<String>, change: (Strin
         else -> borderColor
     }
     Box {
-        Row(SettingFieldSize
+        if (input != null) {
+            Row(SettingFieldSize, verticalAlignment = Alignment.CenterVertically) {
+                Field(input, Modifier.weight(1f).fillMaxHeight())
+                com.helloluckyhuang.mytextediter.ui.IconButton("chevron-down", "选择预设", active = open) { open = true }
+            }
+        } else Row(SettingFieldSize
             .controlSurface(tone(Color.White, 0xFF303238), outline = border)
             .clickable(interaction, indication = null, role = Role.DropdownList) { open = true }
             .padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically,

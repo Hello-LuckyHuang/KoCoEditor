@@ -205,7 +205,8 @@ internal class Workspace(
 
     fun closeWindow() {
         if (prompt != null) { dismiss(); return }
-        if (Appearance.current.confirmExit) prompt = Prompt.Exit { closeTabs(tabs.toList(), true) }
+        if (terminal.confirmClose) prompt = Prompt.Exit("终端仍在运行。关闭窗口将终止其中的程序，是否继续？") { closeTabs(tabs.toList(), true) }
+        else if (Appearance.current.confirmExit) prompt = Prompt.Exit { closeTabs(tabs.toList(), true) }
         else closeTabs(tabs.toList(), true)
     }
 
@@ -396,7 +397,9 @@ internal class Workspace(
 
     fun useFolder(folder: Path?) {
         opening?.cancel()
+        val previous = root
         root = folder
+        terminal.switchFolder(previous, folder)
         sidebar = folder != null
         tree.reset(folder)
         if (folder != null && Appearance.current.recentDirs) scope.launch {
@@ -462,7 +465,7 @@ internal class Workspace(
 
     fun key(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown || blocked) return false
-        if (active?.let { tabKey(event, it) } == true) return true
+        if (!terminal.focused && active?.let { tabKey(event, it) } == true) return true
         if (event.isAltPressed && event.key == Key.One) { sidebar = !sidebar; return true }
         if (!event.isCtrlPressed || event.isAltPressed) return false
         val shift = event.isShiftPressed

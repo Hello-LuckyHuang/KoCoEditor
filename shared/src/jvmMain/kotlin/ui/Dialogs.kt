@@ -54,7 +54,7 @@ internal fun FrameWindowScope.EditorDialog(ws: Workspace, prompt: Prompt) {
         }
         is Prompt.Configure -> if (prompt.server) "语言服务器配置" else "关键词高亮"
         is Prompt.Folder -> "打开目录"
-        is Prompt.Exit -> "关闭窗口"
+        is Prompt.Exit -> prompt.action
         is Prompt.Confirm -> "保存更改"
     }
     val config = prompt is Prompt.Configure
@@ -108,14 +108,14 @@ internal fun FrameWindowScope.EditorDialog(ws: Workspace, prompt: Prompt) {
                     }
                 }
                 else -> {
-                    androidx.compose.foundation.text.BasicText(if (prompt is Prompt.Exit) "确定关闭此窗口和其中的所有标签页？" else
+                    androidx.compose.foundation.text.BasicText(if (prompt is Prompt.Exit) prompt.message else
                         "是否保存对“${editor?.path?.fileName ?: "未命名"}”的修改？",
                         Modifier.weight(1f).verticalScroll(rememberScrollState()),
                         style = androidx.compose.ui.text.TextStyle(color = InkColor, fontSize = 14.sp))
                     Actions {
                         if (prompt is Prompt.Exit) {
                             ButtonText("取消", onClick = exit::cancel)
-                            ButtonText("关闭窗口", primary = true) { exit.finish(prompt.next) }
+                            ButtonText(prompt.action, primary = true) { exit.finish(prompt.next) }
                         } else if (prompt is Prompt.Confirm) {
                             ButtonText("不保存") { exit.finish(prompt.next) }
                             ButtonText("取消", onClick = exit::cancel)
