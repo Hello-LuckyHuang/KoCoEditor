@@ -94,6 +94,7 @@ fun launchEditor(args: Array<String>) {
                 state = windowState,
                 title = workspace.active?.title ?: NAME, icon = AppIcon
             ) {
+                RefreshWindowFrame(window)
                 DisposableEffect(workspace, window) {
                     projects[workspace] = {
                         windowState.isMinimized = false

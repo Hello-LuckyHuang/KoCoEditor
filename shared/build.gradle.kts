@@ -19,6 +19,7 @@ kotlin {
             implementation(libs.jediterm)
             implementation(libs.pty4j)
             implementation(libs.miuix.window)
+            implementation(libs.jna.platform)
             implementation(libs.flatlaf)
             implementation(libs.kotlinx.coroutinesCore)
             implementation(libs.lsp4j)

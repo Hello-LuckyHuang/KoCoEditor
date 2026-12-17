@@ -5,6 +5,7 @@ kotlin = "2.5.0"
 kotlinx-coroutines = "1.11.0"
 
 [libraries]
+jna-platform = { module = "net.java.dev.jna:jna-platform", version = "5.19.1" }
 jediterm = { module = "org.jetbrains.jediterm:jediterm-core", version = "3.76" }
 pty4j = { module = "org.jetbrains.pty4j:pty4j", version = "0.14.0" }
 miuix-window = { module = "top.yukonga.miuix.kmp:miuix-window", version = "0.9.5-rc06" }
