@@ -106,6 +106,7 @@ private fun ProjectPopup(ws: Workspace, offset: Int, dismiss: () -> Unit) {
         add(ProjectEntry("新建项目…", "plus") { ws.prompt = Prompt.Project(false) })
         add(ProjectEntry("打开…", "folder") { ws.chooseFolder() })
         add(ProjectEntry("克隆仓库…", "git-branch") { ws.prompt = Prompt.Project(true) })
+        if (ws.root != null) add(ProjectEntry("关闭文件夹", "x") { ws.useFolder(null) })
         val opened = mutableSetOf<Path>()
         val workspaces = listOf(ws) + windows.keys.filter { it !== ws }
         for (other in workspaces) {

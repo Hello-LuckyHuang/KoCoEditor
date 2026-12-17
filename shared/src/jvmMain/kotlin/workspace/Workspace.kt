@@ -58,6 +58,8 @@ internal class Workspace(
         private set
     var root by mutableStateOf<Path?>(null)
         private set
+    var folderChanged = false
+        private set
     var sidebar by mutableStateOf(false)
     var width by mutableFloatStateOf(262f)
     var panel by mutableStateOf<Panel?>(null)
@@ -255,7 +257,7 @@ internal class Workspace(
                 return
             }
             if (window) {
-                if (root == null && tabs.isEmpty() && !Appearance.current.restore) { exit(); return }
+                if (!folderChanged && tabs.isEmpty() && !Appearance.current.restore) { exit(); return }
                 changing = true
                 tabs.forEach { it.doc.lock(true) }
                 scope.launch {
@@ -398,6 +400,7 @@ internal class Workspace(
     fun useFolder(folder: Path?) {
         opening?.cancel()
         val previous = root
+        if (folder != previous) folderChanged = true
         root = folder
         terminal.switchFolder(previous, folder)
         sidebar = folder != null

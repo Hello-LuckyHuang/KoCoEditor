@@ -22,6 +22,7 @@ import com.helloluckyhuang.mytextediter.ui.components.Palette
 import com.helloluckyhuang.mytextediter.ui.settings.editorColors
 import com.helloluckyhuang.mytextediter.ui.settings.useDarkTheme
 import com.helloluckyhuang.mytextediter.workspace.restoreSession
+import com.helloluckyhuang.mytextediter.workspace.restoreStartupFolder
 import com.helloluckyhuang.mytextediter.workspace.Workspace
 import java.nio.file.Path
 import org.jetbrains.skia.impl.Library
@@ -36,7 +37,7 @@ fun launchEditor(args: Array<String>) {
     val read = java.util.concurrent.CompletableFuture.supplyAsync {
         // Read persisted display settings alongside native library startup.
         Appearance.current
-        try { loadDocument(args.firstOrNull()?.let { Path.of(it) }) }
+        try { loadDocument(args.firstOrNull()?.takeIf { it.isNotBlank() }?.let { Path.of(it) }) }
         catch (e: Exception) { loadDocument(null).copy(error = e.message ?: "无法打开文件") }
     }
     Library.staticLoad()
@@ -75,8 +76,12 @@ fun launchEditor(args: Array<String>) {
                     ?: WindowPosition.Aligned(androidx.compose.ui.Alignment.Center))
             LaunchedEffect(workspace) {
                 tab.folder?.let { workspace.openProject(it) }
-                if (tab.startup && args.isEmpty() && workspace.active == null && !workspace.blocked) {
-                    workspace.restoreSession(automatic = true)
+                if (tab.startup) {
+                    if (args.firstOrNull().isNullOrBlank()) workspace.restoreSession(automatic = true)
+                    else if (System.getenv("MTE_BENCH_EXIT") != "1") {
+                        withFrameNanos { }
+                        workspace.restoreStartupFolder()
+                    }
                 }
             }
             val bindings = remember(workspace) { ShortcutBindings() }

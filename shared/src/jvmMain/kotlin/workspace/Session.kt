@@ -13,6 +13,25 @@ internal val sessionFile by lazy {
     Path.of(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), NAME, "workspace.properties")
 }
 
+private fun readSession(path: Path): Properties = Properties().apply {
+    Files.newInputStream(path).use { load(it) }
+}
+
+internal fun writeSession(path: Path, data: Properties, preserveFolder: Boolean) {
+    Files.createDirectories(path.parent)
+    // A separate empty or file-only window must not clear the last project.
+    if (preserveFolder && Files.isRegularFile(path)) {
+        val previous = runCatching { readSession(path) }.getOrNull()
+        previous?.stringPropertyNames()?.filter { it == "root" || it == "width" || it.startsWith("dir") }
+            ?.forEach { data[it] = previous.getProperty(it) }
+    }
+    val bytes = java.io.ByteArrayOutputStream().apply { data.store(this, NAME) }.toByteArray()
+    atomicWrite(path) { channel ->
+        val buffer = ByteBuffer.wrap(bytes)
+        while (buffer.hasRemaining()) channel.write(buffer)
+    }
+}
+
 internal suspend fun Workspace.storeSession() {
     terminal.store()
     val dir = root
@@ -29,14 +48,30 @@ internal suspend fun Workspace.storeSession() {
         data["offset$i"] = tab.doc.offset.toString()
     }
     tree.expanded.keys.forEachIndexed { i, p -> data["dir$i"] = p.toString() }
-    withContext(Dispatchers.IO) {
-        Files.createDirectories(sessionFile.parent)
-        val bytes = java.io.ByteArrayOutputStream().apply { data.store(this, NAME) }.toByteArray()
-        atomicWrite(sessionFile) { channel ->
-            val buffer = ByteBuffer.wrap(bytes)
-            while (buffer.hasRemaining()) channel.write(buffer)
-        }
-    }
+    val preserve = dir == null && !folderChanged
+    withContext(Dispatchers.IO) { writeSession(sessionFile, data, preserve) }
+}
+
+internal fun Properties.savedFolder(): Path? = getProperty("root")?.takeIf { it.isNotBlank() }?.let {
+    Path.of(it).toRealPath().also { dir -> require(Files.isDirectory(dir)) { "项目目录不可用：$dir" } }
+}
+
+private fun Workspace.applyFolder(data: Properties, folder: Path?) {
+    useFolder(folder)
+    width = data.getProperty("width")?.toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(205f, 480f) ?: width
+    if (folder == null) return
+    data.stringPropertyNames().filter { it.startsWith("dir") }
+        .mapNotNull { runCatching { Path.of(data.getProperty(it)).normalize() }.getOrNull() }
+        .filter { it != folder && it.startsWith(folder) }.sortedBy { it.nameCount }.forEach { tree.toggle(it) }
+}
+
+// Explorer launches keep the requested document and never restore unrelated tabs or drafts.
+internal suspend fun Workspace.restoreStartupFolder() {
+    if (!Appearance.current.restore || folderChanged) return
+    val (data, folder) = withContext(Dispatchers.IO) {
+        runCatching { readSession(sessionFile).let { it to it.savedFolder() } }.getOrNull()
+    } ?: return
+    if (folder != null && !folderChanged && !changing && Appearance.current.restore) applyFolder(data, folder)
 }
 
 internal fun Workspace.restoreSession(automatic: Boolean = false) {
@@ -45,16 +80,13 @@ internal fun Workspace.restoreSession(automatic: Boolean = false) {
     scope.launch {
         try {
             if (automatic && !Appearance.current.restore) return@launch
-            val data = Properties()
-            val folder = withContext(Dispatchers.IO) {
+            val (data, folder) = withContext(Dispatchers.IO) {
                 require(Files.exists(sessionFile)) { "没有已保存的工作区" }
-                Files.newInputStream(sessionFile).use { data.load(it) }
-                data.getProperty("root")?.takeIf { it.isNotBlank() }?.let { Path.of(it).toRealPath().also { dir -> require(Files.isDirectory(dir)) } }
+                val saved = readSession(sessionFile)
+                saved to runCatching { saved.savedFolder() }
             }
-            useFolder(folder)
-            width = data.getProperty("width").toFloat().coerceIn(205f,480f)
-            data.stringPropertyNames().filter { it.startsWith("dir") }.map { Path.of(data.getProperty(it)).normalize() }
-                .filter { folder != null && it != folder && it.startsWith(folder) }.sortedBy { it.nameCount }.forEach { tree.toggle(it) }
+            folder.exceptionOrNull()?.let { message("无法恢复项目目录：" + it.message.orEmpty()) }
+            applyFolder(data, folder.getOrNull())
             val blank = active?.takeIf { it.path == null && !it.dirty && it.doc.file.size == 0L }
             repeat(data.getProperty("count").toInt()) { i ->
                 val path = Path.of(data.getProperty("file$i"))
