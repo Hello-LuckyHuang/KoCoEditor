@@ -83,7 +83,7 @@ fun launchEditor(args: Array<String>) {
             MiuixWindow(
                 properties = frame,
                 onCloseRequest = workspace::closeWindow,
-                onPreviewKeyEvent = { bindings.handle(it, workspace) || shift.handle(it, workspace) },
+                onPreviewKeyEvent = { !workspace.terminal.focused && (bindings.handle(it, workspace) || shift.handle(it, workspace)) },
                 state = windowState,
                 title = workspace.active?.title ?: NAME, icon = AppIcon
             ) {

@@ -141,8 +141,6 @@ internal class FileTree(private val ws: Workspace) {
                     val windows = Path.of(System.getenv("SystemRoot"))
                     val builder = when (command) {
                         "reveal" -> ProcessBuilder(windows.resolve("explorer.exe").toString(), "/select,", path.toString())
-                        "terminal" -> ProcessBuilder(windows.resolve("System32/cmd.exe").toString(), "/d", "/c", "start", windows.resolve("System32/cmd.exe").toString(), "/d")
-                            .directory((if (Files.isDirectory(path)) path else path.parent).toFile())
                         "open" -> ProcessBuilder(windows.resolve("System32/WindowsPowerShell/v1.0/powershell.exe").toString(),
                             "-NoProfile","-NonInteractive","-WindowStyle","Hidden","-Command","Invoke-Item -LiteralPath \$env:MTE_ITEM")
                             .apply { environment()["MTE_ITEM"] = path.toString() }

@@ -182,8 +182,12 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
             document("语言服务器配置…") { configure(true) }
         }
         MainMenu.Terminal -> {
-            item("新建终端") { ws.tree.system(root ?: path?.parent ?: Path.of(System.getProperty("user.home")), "terminal") }
-            item("在当前文件目录打开终端", enabled = path != null) { path?.let { ws.tree.system(it, "terminal") } }
+            item("切换终端", "Ctrl+`", checked = ws.terminal.visible, action = ws.terminal::toggle)
+            item("新建终端", "Ctrl+Shift+`") { ws.terminal.open() }
+            item("新建 CMD 终端") { ws.terminal.open(shell = com.helloluckyhuang.mytextediter.terminal.Shell.Cmd) }
+            item("在当前文件目录打开终端", enabled = path != null) { ws.terminal.open(path?.parent) }
+            section()
+            item("结束当前终端", enabled = ws.terminal.current != null) { ws.terminal.current?.let(ws.terminal::kill) }
         }
         MainMenu.Help -> {
             item("显示所有命令", "Ctrl+Shift+P") { ws.prompt = Prompt.Palette(PaletteMode.Commands) }

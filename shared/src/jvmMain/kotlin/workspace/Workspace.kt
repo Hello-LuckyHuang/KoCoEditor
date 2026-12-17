@@ -63,6 +63,7 @@ internal class Workspace(
     var panel by mutableStateOf<Panel?>(null)
     var changing by mutableStateOf(false)
     val tree by lazy { FileTree(this) }
+    val terminal = com.helloluckyhuang.mytextediter.terminal.TerminalPanelState(this)
     private var opening: Job? = null
     val blocked get() = changing || active?.busy == true || prompt != null || panel != null
 
@@ -477,6 +478,7 @@ internal class Workspace(
     }
 
     fun dispose() {
+        terminal.dispose()
         opening?.cancel()
         tabs.forEach { it.dispose() }
     }

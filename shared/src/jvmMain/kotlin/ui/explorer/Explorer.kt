@@ -279,7 +279,7 @@ internal fun Explorer(ws: Workspace) {
                         if (tree.canPaste) add(Command("粘贴", "Ctrl+V") { tree.destination()?.let { tree.paste(it) } })
                         val target = one ?: base
                         add(Command("在资源管理器中显示") { tree.system(target,"reveal") })
-                        add(Command("在终端中打开") { tree.system(target,"terminal") })
+                        add(Command("在终端中打开") { ws.terminal.open(target) })
                         if (one != null) add(Command("使用系统默认程序打开") { tree.system(one,"open") })
                         add(Command("属性") { tree.system(target,"properties") })
                         add(Command(if (tree.hidden) "不显示隐藏文件" else "显示隐藏文件") { tree.hidden = !tree.hidden; tree.refresh() })

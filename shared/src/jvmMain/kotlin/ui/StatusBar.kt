@@ -181,6 +181,7 @@ internal fun StatusBar(ws: Workspace) {
         Box(Modifier.weight(1f)) {
             if (e != null) key(e.doc) { DocumentStatus(e) }
         }
+        IconButton("terminal", "切换终端  Ctrl+`", ws.terminal.visible, onClick = ws.terminal::toggle)
         IconButton(if (quiet) "bell-off" else "bell", if (quiet) "关闭静默模式" else "开启静默模式", quiet) {
             ws.scope.launch {
                 try {

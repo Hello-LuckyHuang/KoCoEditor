@@ -5,6 +5,8 @@ kotlin = "2.5.0"
 kotlinx-coroutines = "1.11.0"
 
 [libraries]
+jediterm = { module = "org.jetbrains.jediterm:jediterm-core", version = "3.76" }
+pty4j = { module = "org.jetbrains.pty4j:pty4j", version = "0.14.0" }
 miuix-window = { module = "top.yukonga.miuix.kmp:miuix-window", version = "0.9.5-rc06" }
 flatlaf = { module = "com.formdev:flatlaf", version = "3.8" }
 lsp4j = { module = "org.eclipse.lsp4j:org.eclipse.lsp4j", version = "0.24.0" }

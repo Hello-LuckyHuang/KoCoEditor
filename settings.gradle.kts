@@ -16,6 +16,10 @@ pluginManagement {
 
 dependencyResolutionManagement {
     repositories {
+        exclusiveContent {
+            forRepository { maven("https://packages.jetbrains.team/maven/p/ij/intellij-dependencies") }
+            filter { includeGroup("org.jetbrains.jediterm") }
+        }
         google {
             mavenContent {
                 includeGroupAndSubgroups("androidx")

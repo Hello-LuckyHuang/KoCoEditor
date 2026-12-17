@@ -46,7 +46,7 @@ internal fun tabMenu(ws: Workspace, group: EditorGroup, tab: Editor) = MenuBuild
     item("复制相对路径", "Ctrl+K Ctrl+Shift+C", inside) { ws.copyPath(tab, true) }
     item("复制文件名", enabled = path != null) { path?.let { ws.active?.doc?.writeClipboard?.invoke(it.fileName.toString()) } }
     section()
-    item("在终端中打开", enabled = path != null) { path?.let { ws.tree.system(it, "terminal") } }
+    item("在终端中打开", enabled = path != null) { ws.terminal.open(path?.parent) }
     item("在文件资源管理器中显示", "Shift+Alt+R", path != null) { path?.let { ws.tree.system(it, "reveal") } }
     item("在资源管理器视图中显示", enabled = inside) {
         ws.focusGroup(group, tab)

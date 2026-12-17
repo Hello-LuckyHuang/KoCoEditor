@@ -1,0 +1,260 @@
+package com.helloluckyhuang.mytextediter.ui
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.interaction.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.*
+import androidx.compose.foundation.text.input.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.focus.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.*
+import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.mytextediter.terminal.*
+import com.helloluckyhuang.mytextediter.ui.components.*
+import com.helloluckyhuang.mytextediter.ui.editor.ScrollTrack
+import com.jediterm.terminal.TerminalColor
+import com.jediterm.terminal.TextStyle.Option
+import com.jediterm.terminal.util.CharUtils
+import java.awt.Cursor
+import kotlin.math.*
+
+@Composable
+internal fun TerminalPanel(panel: TerminalPanelState, limit: Dp) {
+    val session = panel.current ?: return
+    val density = LocalDensity.current.density
+    val h = panel.height.coerceIn(96f, limit.value.coerceAtLeast(96f))
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val dragging by interaction.collectIsDraggedAsState()
+    val cursor = remember { PointerIcon(Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR)) }
+    Box(Modifier.fillMaxWidth().height(7.dp).pointerHoverIcon(cursor).hoverable(interaction)
+        .draggable(rememberDraggableState { delta ->
+            panel.height = (panel.height - delta / density).coerceIn(96f, limit.value.coerceAtLeast(96f))
+        }, Orientation.Vertical, interactionSource = interaction, onDragStarted = { panel.height = h }),
+        contentAlignment = Alignment.Center) {
+        if (hovered || dragging) Box(Modifier.fillMaxWidth().height(2.dp).background(Accent))
+    }
+    Column(Modifier.fillMaxWidth().height(h.dp).clip(Island).background(EditorSurface)) {
+        Row(Modifier.fillMaxWidth().height(34.dp).background(Paper).padding(horizontal = 7.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Label(uiText("终端"), Modifier.padding(horizontal = 5.dp), Accent, true)
+            val scroll = rememberScrollState()
+            LaunchedEffect(panel.sessions.size) { scroll.scrollTo(scroll.maxValue) }
+            Row(Modifier.weight(1f).horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                for (tab in panel.sessions) key(tab) {
+                    ButtonText(tab.shell.label + " " + tab.id + if (tab.ended) " · 已退出" else "", tab === session) {
+                        panel.select(tab)
+                    }
+                }
+            }
+            IconButton("plus", "新建 PowerShell") { panel.open() }
+            ButtonText("CMD") { panel.open(shell = Shell.Cmd) }
+            IconButton("trash-2", "结束当前终端") { panel.kill(session) }
+            IconButton("x", "收起终端，保留会话", onClick = panel::toggle)
+        }
+        key(session) {
+            Row(Modifier.weight(1f).fillMaxWidth().padding(start = 8.dp, top = 4.dp, bottom = 4.dp)) {
+                TerminalGrid(panel, session, Modifier.weight(1f).fillMaxHeight())
+                val frame = session.screen
+                if (frame.history > 0) ScrollTrack(true, { 1.0 - frame.back.toDouble() / frame.history },
+                    { frame.lines.size.toDouble() / (frame.history + frame.lines.size) }) { fraction, _ ->
+                    session.scrollTo(((1 - fraction) * frame.history).roundToInt())
+                } else Spacer(Modifier.width(14.dp))
+            }
+            if (session.status.isNotEmpty()) Label(session.status, Modifier.fillMaxWidth().padding(8.dp, 3.dp), Muted)
+        }
+    }
+}
+
+private val colors = intArrayOf(0x202329, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xabb2bf,
+    0x777e8b, 0xff858d, 0xb0db88, 0xffda8b, 0x82c5ff, 0xdc95fa, 0x74d9e5, 0xf3f6fa)
+private val lightColors = intArrayOf(0x202329, 0xb32937, 0x247335, 0x936000, 0x135da7, 0x8a389e, 0x067482, 0x596370,
+    0x747982, 0xd33342, 0x288442, 0x9b6d00, 0x246cc1, 0x9b42b0, 0x007e83, 0x27323f)
+
+private fun TerminalColor?.resolve(default: Color, dark: Boolean): Color {
+    if (this == null) return default
+    if (!isIndexed) return Color(toColor().rgb)
+    val n = colorIndex
+    if (n in 0..15) return Color((if (dark) colors else lightColors)[n] or 0xff000000.toInt())
+    if (n >= 232) {
+        val v = (8 + (n - 232) * 10).coerceIn(0,255)
+        return Color(v,v,v)
+    }
+    fun channel(i: Int) = if (i == 0) 0 else 55 + i * 40
+    return Color(channel((n - 16) / 36), channel((n - 16) / 6 % 6), channel((n - 16) % 6))
+}
+
+private fun Screen.render(fg: Color, bg: Color, dark: Boolean) = buildAnnotatedString {
+    lines.forEachIndexed { i, line ->
+        if (i != 0) append('\n')
+        for (entry in line.entries) {
+            val s = entry.style
+            val ink = if (s.foreground === TerminalColor.WHITE) fg else s.foreground.resolve(fg, dark)
+            val paper = if (s.background === TerminalColor.BLACK) bg else s.background.resolve(bg, dark)
+            val inverse = s.hasOption(Option.INVERSE)
+            val span = SpanStyle(
+                color = if (inverse) paper else ink,
+                background = if (inverse) ink else paper,
+                fontWeight = if (s.hasOption(Option.BOLD)) FontWeight.Bold else null,
+                textDecoration = if (s.hasOption(Option.UNDERLINED)) TextDecoration.Underline else null)
+            withStyle(span) {
+                if (entry.isNul || s.hasOption(Option.HIDDEN)) append(" ".repeat(entry.length))
+                else for (c in entry.text.toString()) if (c != CharUtils.DWC) append(if (c == '\u0000') ' ' else c)
+            }
+        }
+    }
+}
+
+private fun keySequence(event: KeyEvent): String? {
+    if (event.type != KeyEventType.KeyDown) return null
+    val code = event.key.nativeKeyCode
+    if (event.isCtrlPressed && !event.isAltPressed && code in 65..90) return (code - 64).toChar().toString()
+    val mod = 1 + (if (event.isShiftPressed) 1 else 0) + (if (event.isAltPressed) 2 else 0) + (if (event.isCtrlPressed) 4 else 0)
+    val prefix = if (mod == 1) "\u001b[" else "\u001b[1;$mod"
+    return when (event.key) {
+        Key.Enter, Key.NumPadEnter -> "\r"
+        Key.Backspace -> if (event.isCtrlPressed) "\u0017" else "\u007f"
+        Key.Tab -> if (event.isShiftPressed) "\u001b[Z" else "\t"
+        Key.Escape -> "\u001b"
+        Key.DirectionUp -> prefix + "A"
+        Key.DirectionDown -> prefix + "B"
+        Key.DirectionRight -> prefix + "C"
+        Key.DirectionLeft -> prefix + "D"
+        Key.MoveHome -> prefix + "H"
+        Key.MoveEnd -> prefix + "F"
+        Key.Delete -> "\u001b[3~"
+        Key.Insert -> "\u001b[2~"
+        Key.PageUp -> "\u001b[5~"
+        Key.PageDown -> "\u001b[6~"
+        else -> when (code) {
+            in 112..115 -> "\u001bO" + "PQRS"[code - 112]
+            in 116..123 -> "\u001b[" + listOf(15,17,18,19,20,21,23,24)[code - 116] + "~"
+            else -> null
+        }
+    }
+}
+
+@Suppress("DEPRECATION")
+@Composable
+private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, modifier: Modifier) {
+    val screen = session.screen
+    val fg = InkColor
+    val bg = EditorSurface
+    val dark = Palette.dark
+    val output = remember(screen, fg, bg, dark) { screen.render(fg, bg, dark) }
+    val font = Appearance.current.size.coerceIn(11, 22)
+    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = font.sp, lineHeight = (font + 5).sp, color = fg)
+    val measure = rememberTextMeasurer()
+    val metrics = remember(measure, style) { measure.measure("M".repeat(60) + "\nM", style, softWrap = false) }
+    val cell = metrics.getLineRight(0) / 60
+    val line = metrics.getLineTop(1) - metrics.getLineTop(0)
+    val first = metrics.getLineTop(0)
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(viewport, cell, line) {
+        if (viewport.width > 0 && viewport.height > 0)
+            session.resize((viewport.width / cell).toInt().coerceIn(10, 600), (viewport.height / line).toInt().coerceIn(2, 200))
+    }
+    val input = rememberTextFieldState()
+    val focus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    var menu by remember { mutableStateOf<IntOffset?>(null) }
+    var selection by remember { mutableStateOf(TextRange.Zero) }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    fun copy() {
+        if (selection.collapsed) return
+        val text = output.text.substring(selection.min.coerceAtMost(output.length), selection.max.coerceAtMost(output.length))
+        clipboard.setText(AnnotatedString(text.lines().joinToString("\n") { it.trimEnd() }))
+        selection = TextRange.Zero
+    }
+    fun paste() { clipboard.getText()?.text?.let(session::paste) }
+    LaunchedEffect(panel.focus) { withFrameNanos { }; focus.requestFocus() }
+    DisposableEffect(session) {
+        session.display(true)
+        onDispose { session.display(false); panel.focused = false }
+    }
+    LaunchedEffect(input) {
+        snapshotFlow { input.composition == null && input.text.isNotEmpty() }.collect {
+            if (it && input.composition == null) {
+                val text = input.text.toString()
+                input.edit { replace(0, length, "") }
+                selection = TextRange.Zero
+                session.write(text)
+            }
+        }
+    }
+    val selected = if (selection.collapsed || selection.max > output.length) output else buildAnnotatedString {
+        append(output)
+        addStyle(SpanStyle(background = Color(0x885488BC)), selection.min, selection.max)
+    }
+    val cursor = Accent
+    Box(modifier.clipToBounds().onSizeChanged { viewport = it }.pointerHoverIcon(PointerIcon.Text)
+        .onPreviewKeyEvent { e ->
+            if (e.type != KeyEventType.KeyDown || input.composition != null) false
+            else when {
+                e.isCtrlPressed && e.key == Key.C && (!selection.collapsed || e.isShiftPressed) -> { copy(); true }
+                e.isCtrlPressed && e.key == Key.V || e.isShiftPressed && e.key == Key.Insert -> { paste(); true }
+                e.isShiftPressed && e.key == Key.PageUp -> { session.scroll(screen.lines.size); true }
+                e.isShiftPressed && e.key == Key.PageDown -> { session.scroll(-screen.lines.size); true }
+                else -> keySequence(e)?.let { selection = TextRange.Zero; session.write(it); true } ?: false
+            }
+        }) {
+        BasicText(selected, Modifier.fillMaxSize(), style = style, softWrap = false, onTextLayout = { layout = it })
+        val x = (screen.x * cell).roundToInt().coerceIn(0, max(0, viewport.width - 2))
+        val y = (screen.y * line + first).roundToInt().coerceAtLeast(0)
+        BasicTextField(input, Modifier.offset { IntOffset(x, y) }.width(160.dp).height((font + 6).dp)
+            .focusRequester(focus).onFocusChanged { focused = it.isFocused; panel.focused = focused },
+            textStyle = style, cursorBrush = SolidColor(Color.Transparent),
+            lineLimits = TextFieldLineLimits.SingleLine, readOnly = session.ended)
+        Canvas(Modifier.fillMaxSize().pointerInput(session) {
+            awaitPointerEventScope {
+                var anchor = 0
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val p = event.changes.firstOrNull() ?: continue
+                    when {
+                        event.type == PointerEventType.Scroll -> {
+                            session.scroll((-p.scrollDelta.y * 3).roundToInt())
+                            selection = TextRange.Zero
+                            p.consume()
+                        }
+                        event.type == PointerEventType.Press -> {
+                            focus.requestFocus()
+                            anchor = layout?.getOffsetForPosition(p.position) ?: 0
+                            if (event.buttons.isSecondaryPressed) menu = IntOffset(p.position.x.roundToInt(), p.position.y.roundToInt())
+                            else selection = TextRange(anchor)
+                            p.consume()
+                        }
+                        p.pressed && event.buttons.isPrimaryPressed -> {
+                            selection = TextRange(anchor, layout?.getOffsetForPosition(p.position) ?: anchor)
+                            p.consume()
+                        }
+                    }
+                }
+            }
+        }) {
+            if (focused && screen.y in screen.lines.indices && !session.ended)
+                drawRect(cursor, Offset(x.toFloat(), y.toFloat()), Size(2.dp.toPx(), line))
+        }
+        menu?.let { at ->
+            CommandPopup(at, listOf(
+                Command("复制", "Ctrl+Shift+C", ::copy),
+                Command("粘贴", "Ctrl+Shift+V", ::paste),
+                Command("全选当前屏幕") { selection = TextRange(0, output.length) },
+                Command("清除滚动历史") { session.clearHistory() }
+            )) { menu = null; focus.requestFocus() }
+        }
+    }
+}

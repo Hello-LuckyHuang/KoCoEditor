@@ -197,7 +197,12 @@ internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) 
     }
     val dockSearch = ws.panel != null && ws.panel != Panel.Quick &&
         (prefs.findPlace == "侧栏" || prefs.findPlace == "随键位方案" && prefs.keymap == "VS Code")
-    Column(Modifier.fillMaxSize().externalFiles(ws).background(Chrome).onPreviewKeyEvent(ws::key).onKeyEvent { editor?.key(it, false) == true }) {
+    Column(Modifier.fillMaxSize().externalFiles(ws).background(Chrome).onPreviewKeyEvent {
+        if (!ws.blocked && it.type == KeyEventType.KeyDown && it.isCtrlPressed && it.key == Key.Grave) {
+            if (it.isShiftPressed) ws.terminal.open() else ws.terminal.toggle()
+            true
+        } else !ws.terminal.focused && ws.key(it)
+    }.onKeyEvent { !ws.terminal.focused && editor?.key(it, false) == true }) {
         EditorCaptionBar(ws, trace)
         Row(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp, start = 6.dp, end = 6.dp, bottom = 2.dp)) {
             if (dockSearch) ws.panel?.let { WorkspacePanel(ws, it, docked = true) }
@@ -206,7 +211,13 @@ internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) 
                 exit = shrinkHorizontally(tween(Appearance.duration(145)), shrinkTowards = Alignment.Start) + fadeOut(tween(Appearance.duration(115)))) {
                 Row { Explorer(ws) }
             }
-            Box(Modifier.weight(1f).fillMaxHeight()) { EditorSurfaceWithDrag(ws, trace) }
+            BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+                val limit = maxHeight - 112.dp
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f)) { EditorSurfaceWithDrag(ws, trace) }
+                    if (ws.terminal.visible) TerminalPanel(ws.terminal, limit)
+                }
+            }
         }
         if (prefs.statusBar) StatusBar(ws) else Spacer(Modifier.height(4.dp))
     }

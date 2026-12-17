@@ -357,7 +357,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
 }
 
 @Composable
-private fun ScrollTrack(vertical: Boolean, fraction: () -> Double, extent: () -> Double, drag: (Double, Boolean) -> Unit) {
+internal fun ScrollTrack(vertical: Boolean, fraction: () -> Double, extent: () -> Double, drag: (Double, Boolean) -> Unit) {
     val length = if (vertical) Modifier.width(14.dp).fillMaxHeight() else Modifier.fillMaxWidth().height(14.dp)
     val minThumb = with(LocalDensity.current) { 22.dp.toPx() }
     val latest by rememberUpdatedState(drag)

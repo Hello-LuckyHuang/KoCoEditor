@@ -51,6 +51,14 @@ Windows x64 桌面文本编辑器。项目用 Kotlin、Compose Desktop 和 Skia�
 - 项目树按需加载，按方向键导航，输入字符按前缀定位。Ctrl 或 Shift 多选，F2 重命名，F5 刷新，Delete 确认后移入 Windows 回收站。右键支持新建、复制路径、剪切、复制、粘贴、属性、终端和系统打开。文件剪贴板在当前项目树内有效。将项目拖到文件夹上可移动，按 Ctrl 松开可复制。文件名冲突不会覆盖。移动或重命名前请先保存相关标签，删除前请先关闭。
 - 后台监听展开目录和已打开文件的父目录。磁盘文件发生变化时，标签内会提示重新加载。分块读取依赖原始文件，外部改写后无法保证恢复所有未保存内容。避免同时使用多个程序修改同一文件。
 
+### 集成终端
+
+点击状态栏铃铛左侧的终端图标，或按 Ctrl+反引号显示和隐藏底部面板。顶部边缘可拖动调整高度。默认打开 Windows PowerShell，Ctrl+Shift+反引号新建会话。面板的 CMD 按钮可新建命令提示符。关闭面板保留运行中的会话，垃圾桶结束当前会话，退出窗口结束该窗口的所有会话。
+
+新会话优先使用项目根目录，其次是当前文件目录和用户主目录。右键单击标签或项目树中的项目可指定工作目录。拖选文本后按 Ctrl+Shift+C 复制，Ctrl+Shift+V 粘贴。未选中文本时 Ctrl+C 发送中断。滚轮、滚动条和 Shift+PageUp / PageDown 可浏览最多 5000 行历史。
+
+面板交互参考 [VS Code 集成终端](https://code.visualstudio.com/docs/terminal/basics)。[pty4j](https://github.com/JetBrains/pty4j) 负责 Windows 伪终端，[JediTerm Core](https://github.com/JetBrains/jediterm) 解析控制序列，Compose 绘制文本和选区。使用了本机 Shell，执行命令会直接影响本机文件。当前鼠标用于文本选择和历史滚动，暂不向全屏终端程序转发鼠标事件。
+
 ### 工作区查找与替换
 
 Ctrl+P 按相对路径进行模糊匹配。Ctrl+Shift+F 和 Ctrl+Shift+H 在磁盘文件中搜索，支持正则、大小写、全词、逗号分隔的包含与排除模式，例如 `*.kt,*.java`。默认排除常见构建目录，支持各层 `.gitignore` 的常用通配规则和例外规则，不跟随符号链接。上下键选择结果，Enter 跳转。后台搜索可停止。
