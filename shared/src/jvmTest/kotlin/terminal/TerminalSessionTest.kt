@@ -1,8 +1,18 @@
 package com.helloluckyhuang.mytextediter.terminal
 
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import kotlin.math.roundToInt
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.sp
 import com.helloluckyhuang.mytextediter.ui.*
 import com.jediterm.terminal.TextStyle
 import com.jediterm.terminal.model.CharBuffer
@@ -208,5 +218,45 @@ class TerminalSessionTest {
         await("oldest") { screen.back == 5000 }
         write("100+11\r")
         await("back to live") { screen.back == 0 && "111" in lines() }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    @Test fun promptFitsLastRowAfterChineseOutput() {
+        androidx.compose.ui.platform.registerSkikoComposeImplementation()
+        val resolver = createFontFamilyResolver()
+        for (scale in listOf(1f, 1.25f, 1.5f, 2f)) {
+            val measure = TextMeasurer(resolver, LocaleList("zh-CN"), Density(scale), LayoutDirection.Ltr)
+            for (font in listOf(11, 13, 16, 22)) {
+                val style = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace,
+                    fontSize = font.sp, lineHeight = (font + 5).sp)
+                val metrics = TerminalMetrics(measure, style)
+                val viewport = 298
+                val count = metrics.rows(viewport)
+                val lines = List(count) { i ->
+                    val raw = if (i == count - 1) "PS D:\\> 中\uE000文\uE000abc" else "2023/9/14    地震爬取 - 副本.py"
+                    TerminalLine(TerminalLine.TextEntry(TextStyle(), CharBuffer(raw.toCharArray(), 0, raw.length)))
+                }
+                val screen = Screen(lines, 15, count - 1, 0, 0)
+                val rows = measureTerminalRows(screen.render(Color.White, Color.Black, true), measure, style)
+                assertEquals(count, rows.size)
+                val prompt = rows.last()
+                assertTrue(metrics.top(screen.y) + metrics.height <= viewport)
+                assertTrue(prompt.layout.size.height <= metrics.height)
+                assertEquals(prompt.layout.getCursorRect(13).left, prompt.cursorLeft(lines.last(), screen.x, metrics.cell))
+                assertEquals(prompt.layout.getCursorRect(10).left, prompt.cursorLeft(lines.last(), 12, metrics.cell))
+
+                val x = prompt.cursorLeft(lines.last(), screen.x, metrics.cell).roundToInt()
+                val y = metrics.top(screen.y)
+                val image = ImageBitmap(640, viewport)
+                CanvasDrawScope().draw(Density(scale), LayoutDirection.Ltr, Canvas(image), Size(640f, viewport.toFloat())) {
+                    drawTerminalRows(rows, metrics)
+                    drawTerminalCursor(Color.Green, x, y, 2, metrics.height)
+                }
+                val pixels = image.toPixelMap()
+                assertTrue((y until y + metrics.height).all { pixels[x, it] == Color.Green })
+                assertTrue((y until y + metrics.height).any { py -> (0 until x).any { pixels[it, py].red > 0.5f } })
+                assertTrue((y + metrics.height until viewport).all { py -> (0..x).all { pixels[it, py].alpha == 0f } })
+            }
+        }
     }
 }

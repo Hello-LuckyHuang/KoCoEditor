@@ -12,6 +12,8 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.onSizeChanged
@@ -19,6 +21,7 @@ import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.*
 import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.terminal.*
@@ -34,14 +37,17 @@ import kotlin.math.*
 internal fun TerminalPanel(panel: TerminalPanelState, limit: Dp) {
     val session = panel.current ?: return
     val density = LocalDensity.current.density
-    val h = panel.height.coerceIn(96f, limit.value.coerceAtLeast(96f))
+    // ConPTY/JediTerm require at least two rows, including at the largest font size.
+    val minimum = 42f + 2 * with(LocalDensity.current) { (Appearance.current.size.coerceIn(11, 22) + 7).sp.toDp().value }
+    val minHeight = max(96f, minimum)
+    val h = panel.height.coerceIn(minHeight, limit.value.coerceAtLeast(minHeight))
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val dragging by interaction.collectIsDraggedAsState()
     val cursor = remember { PointerIcon(Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR)) }
     Box(Modifier.fillMaxWidth().height(7.dp).pointerHoverIcon(cursor).hoverable(interaction)
         .draggable(rememberDraggableState { delta ->
-            panel.height = (panel.height - delta / density).coerceIn(96f, limit.value.coerceAtLeast(96f))
+            panel.height = (panel.height - delta / density).coerceIn(minHeight, limit.value.coerceAtLeast(minHeight))
         }, Orientation.Vertical, interactionSource = interaction, onDragStarted = { panel.height = h }),
         contentAlignment = Alignment.Center) {
         if (hovered || dragging) Box(Modifier.fillMaxWidth().height(2.dp).background(Accent))
@@ -161,6 +167,50 @@ internal fun keySequence(key: Key, ctrl: Boolean = false, alt: Boolean = false, 
     }
 }
 
+internal class TerminalMetrics(measurer: TextMeasurer, style: TextStyle) {
+    private val sample = measurer.measure("M".repeat(60), style, softWrap = false)
+    val cell = sample.getLineRight(0) / 60
+    val height = max(sample.size.height, measurer.measure("Mg中文", style).size.height)
+    fun rows(pixels: Int) = (pixels / height).coerceIn(2, 200)
+    fun top(row: Int) = row * height
+}
+
+internal class TerminalRow(val start: Int, val layout: TextLayoutResult) {
+    fun cursorLeft(line: com.jediterm.terminal.model.TerminalLine, column: Int, cell: Float): Float {
+        // The buffer counts the trailing DWC cell, while Compose indexes visible UTF-16.
+        val raw = line.text
+        var offset = column.coerceAtLeast(0)
+        for (i in 0 until min(column, raw.length)) if (raw[i] == CharUtils.DWC) offset--
+        val end = layout.layoutInput.text.length
+        return layout.getCursorRect(offset.coerceAtMost(end)).left + max(0, offset - end) * cell
+    }
+}
+
+internal fun measureTerminalRows(text: AnnotatedString, measurer: TextMeasurer, style: TextStyle): List<TerminalRow> {
+    val result = ArrayList<TerminalRow>()
+    var start = 0
+    while (start <= text.length) {
+        val end = text.text.indexOf('\n', start).let { if (it < 0) text.length else it }
+        val layout = measurer.measure(text.subSequence(start, end), style, softWrap = false, maxLines = 1)
+        result.add(TerminalRow(start, layout))
+        start = end + 1
+    }
+    return result
+}
+
+internal fun DrawScope.drawTerminalRows(rows: List<TerminalRow>, metrics: TerminalMetrics) {
+    rows.forEachIndexed { index, row ->
+        val top = metrics.top(index).toFloat()
+        clipRect(top = top, bottom = top + metrics.height) {
+            drawText(row.layout, topLeft = Offset(0f, top + (metrics.height - row.layout.size.height) / 2))
+        }
+    }
+}
+
+internal fun DrawScope.drawTerminalCursor(color: Color, x: Int, y: Int, width: Int, height: Int) {
+    drawRect(color, Offset(x.toFloat(), y.toFloat()), Size(width.toFloat(), height.toFloat()))
+}
+
 @Suppress("DEPRECATION")
 @Composable
 private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, modifier: Modifier) {
@@ -170,16 +220,14 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
     val dark = Palette.dark
     val output = remember(screen, fg, bg, dark) { screen.render(fg, bg, dark) }
     val font = Appearance.current.size.coerceIn(11, 22)
-    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = font.sp, lineHeight = (font + 5).sp, color = fg)
-    val measure = rememberTextMeasurer()
-    val metrics = remember(measure, style) { measure.measure("M".repeat(60) + "\nM", style, softWrap = false) }
-    val cell = metrics.getLineRight(0) / 60
-    val line = metrics.getLineTop(1) - metrics.getLineTop(0)
-    val first = metrics.getLineTop(0)
+    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = font.sp, lineHeight = (font + 5).sp,
+        textDirection = TextDirection.Ltr, color = fg)
+    val measure = rememberTextMeasurer(cacheSize = 256)
+    val metrics = remember(measure, style) { TerminalMetrics(measure, style) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
-    LaunchedEffect(viewport, cell, line) {
+    LaunchedEffect(viewport, metrics) {
         if (viewport.width > 0 && viewport.height > 0)
-            session.resize((viewport.width / cell).toInt().coerceIn(10, 600), (viewport.height / line).toInt().coerceIn(2, 200))
+            session.resize((viewport.width / metrics.cell).toInt().coerceIn(10, 600), metrics.rows(viewport.height))
     }
     var input by remember { mutableStateOf(TextFieldValue()) }
     val focus = remember { FocusRequester() }
@@ -187,7 +235,6 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
     val clipboard = LocalClipboardManager.current
     var menu by remember { mutableStateOf<IntOffset?>(null) }
     var selection by remember { mutableStateOf(TextRange.Zero) }
-    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     fun copy() {
         if (selection.collapsed) return
         clipboard.setText(AnnotatedString(screen.copyText(output.text, selection)))
@@ -203,6 +250,13 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
         append(output)
         addStyle(SpanStyle(background = Color(0x885488BC)), selection.min, selection.max)
     }
+    val rows = remember(selected, measure, style) { measureTerminalRows(selected, measure, style) }
+    val activeRows by rememberUpdatedState(rows)
+    fun hit(position: Offset): Int {
+        val visible = activeRows
+        val row = visible[(position.y / metrics.height).toInt().coerceIn(0, visible.lastIndex)]
+        return row.start + row.layout.getOffsetForPosition(Offset(position.x, row.layout.size.height / 2f))
+    }
     val cursor = Accent
     Box(modifier.clipToBounds().onSizeChanged { viewport = it }.pointerHoverIcon(PointerIcon.Text)
         .onPreviewKeyEvent { e ->
@@ -215,9 +269,13 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
                 else -> keySequence(e.key, e.isCtrlPressed, e.isAltPressed, e.isShiftPressed)?.let { selection = TextRange.Zero; session.write(it); true } ?: false
             }
         }) {
-        BasicText(selected, Modifier.fillMaxSize(), style = style, softWrap = false, onTextLayout = { layout = it })
-        val x = (screen.x * cell).roundToInt().coerceIn(0, max(0, viewport.width - 2))
-        val y = (screen.y * line + first).roundToInt().coerceAtLeast(0)
+        val caretWidth = with(LocalDensity.current) { 1.dp.roundToPx().coerceAtLeast(1) }
+        val caretRow = screen.lines.getOrNull(screen.y)
+        val left = if (caretRow == null) 0f else rows[screen.y].cursorLeft(caretRow, screen.x, metrics.cell)
+        val x = left.roundToInt().coerceIn(0, max(0, viewport.width - caretWidth))
+        val y = metrics.top(screen.y.coerceAtLeast(0))
+        val rowHeight = with(LocalDensity.current) { metrics.height.toDp() }
+        Canvas(Modifier.fillMaxSize()) { drawTerminalRows(rows, metrics) }
         BasicTextField(input, onValueChange = { next ->
             // Forward commits before the next key event (notably Enter), leaving IME preedit local.
             if (next.composition == null && next.text.isNotEmpty()) {
@@ -225,11 +283,11 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
                 session.write(next.text)
                 input = TextFieldValue()
             } else input = next
-        }, modifier = Modifier.offset { IntOffset(x, y) }.width(160.dp).height((font + 6).dp)
+        }, modifier = Modifier.offset { IntOffset(x, y) }.width(160.dp).height(rowHeight)
             .focusRequester(focus).onFocusChanged { focused = it.isFocused; panel.focused = focused },
-            textStyle = style, cursorBrush = SolidColor(Color.Transparent),
+            textStyle = style, cursorBrush = SolidColor(if (input.composition == null) Color.Transparent else cursor),
             singleLine = true, readOnly = session.ended)
-        Canvas(Modifier.fillMaxSize().pointerInput(session) {
+        Canvas(Modifier.fillMaxSize().pointerInput(session, metrics) {
             awaitPointerEventScope {
                 var anchor = 0
                 while (true) {
@@ -243,21 +301,21 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
                         }
                         event.type == PointerEventType.Press -> {
                             focus.requestFocus()
-                            anchor = layout?.getOffsetForPosition(p.position) ?: 0
+                            anchor = hit(p.position)
                             if (event.buttons.isSecondaryPressed) menu = IntOffset(p.position.x.roundToInt(), p.position.y.roundToInt())
                             else selection = TextRange(anchor)
                             p.consume()
                         }
                         p.pressed && event.buttons.isPrimaryPressed -> {
-                            selection = TextRange(anchor, layout?.getOffsetForPosition(p.position) ?: anchor)
+                            selection = TextRange(anchor, hit(p.position))
                             p.consume()
                         }
                     }
                 }
             }
         }) {
-            if (focused && screen.y in screen.lines.indices && !session.ended)
-                drawRect(cursor, Offset(x.toFloat(), y.toFloat()), Size(2.dp.toPx(), line))
+            if (focused && caretRow != null && !session.ended && input.composition == null)
+                drawTerminalCursor(cursor, x, y, caretWidth, metrics.height)
         }
         menu?.let { at ->
             CommandPopup(at, listOf(
