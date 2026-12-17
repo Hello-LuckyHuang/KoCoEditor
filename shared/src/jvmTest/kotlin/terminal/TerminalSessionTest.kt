@@ -1,0 +1,212 @@
+package com.helloluckyhuang.mytextediter.terminal
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.text.TextRange
+import com.helloluckyhuang.mytextediter.ui.*
+import com.jediterm.terminal.TextStyle
+import com.jediterm.terminal.model.CharBuffer
+import com.jediterm.terminal.model.TerminalLine
+import kotlinx.coroutines.*
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.*
+
+class TerminalSessionTest {
+    private fun TerminalSession.lines() = screen.lines.map { it.text.replace("\uE000", "").trimEnd() }
+
+    private suspend fun TerminalSession.await(label: String, ready: TerminalSession.() -> Boolean) {
+        val ok = withTimeoutOrNull(12000) {
+            while (!ready()) delay(40)
+            true
+        }
+        if (ok == null) fail("$label status=$status ended=$ended history=${screen.history} screen=${lines().takeLast(8)}")
+    }
+
+    private fun checkShell(shell: Shell, test: suspend TerminalSession.(Path) -> Unit) {
+        if (!System.getProperty("os.name").startsWith("Windows")) return
+        val dir = Files.createTempDirectory("MTE 终端 ")
+        val session = TerminalSession(1, shell, dir)
+        try {
+            runBlocking {
+                session.display(true)
+                session.resize(120, 14)
+                session.await("prompt") { lines().any { it.endsWith(">") } }
+                session.test(dir)
+            }
+        } finally {
+            session.close()
+            runBlocking { session.await("session shutdown") { ended } }
+            Files.deleteIfExists(dir)
+        }
+    }
+
+    @Test fun cmdDirectoryUnicodeAndExit() = checkShell(Shell.Cmd) { dir ->
+        write("echo %CD%\r")
+        await("directory") { lines().any { it.equals(dir.toString(), true) } }
+        paste("echo 中文测试_123")
+        write("\r")
+        await("unicode") { "中文测试_123" in lines() }
+        write("exit 7\r")
+        await("exit") { ended }
+        assertEquals("已退出 · 7", status)
+    }
+
+    @Test fun powershellPipelineAndInput() = checkShell(Shell.PowerShell) {
+        write("1..10 | Measure-Object -Sum | Select-Object -ExpandProperty Sum\r")
+        await("pipeline") { "55" in lines() }
+        write("Read-Host 'ENTER_HERE'\r")
+        await("stdin") { lines().any { it.startsWith("ENTER_HERE:") } }
+        write("交互输入42\r")
+        await("response") { "交互输入42" in lines() }
+    }
+
+    @Test fun interruptAndReuse() = checkShell(Shell.PowerShell) {
+        write("Write-Output 'SLEEP'; Start-Sleep 30\r")
+        await("start") { "SLEEP" in lines() }
+        write(keySequence(Key.C, ctrl = true)!!)
+        delay(400)
+        write("123+456\r")
+        await("interrupt") { "579" in lines() }
+    }
+
+    @Test fun resizeHideHistoryAndClear() = checkShell(Shell.Cmd) {
+        resize(72, 10)
+        await("resize") { screen.lines.size == 10 }
+        display(false)
+        write("for /L %i in (1,1,200) do @echo ROW-%i\r")
+        delay(500)
+        display(true)
+        await("output") { "ROW-200" in lines() && screen.history > 150 }
+        scrollTo(50)
+        await("scroll") { screen.back == 50 && "ROW-200" !in lines() }
+        write("echo LIVE\r")
+        await("follow") { screen.back == 0 && "LIVE" in lines() }
+        clearHistory()
+        await("clear") { screen.history == 0 }
+    }
+
+    @Test fun cmdEditingAndHistory() = checkShell(Shell.Cmd) {
+        write("echo AXY\u001b[D\u007fB\r")
+        await("edit") { "ABY" in lines() }
+        write(keySequence(Key.DirectionUp)!! + "\r")
+        await("recall") { lines().count { it == "ABY" } == 2 }
+    }
+
+    @Test fun missingDirectoryDoesNotFallBackToParent() = runBlocking {
+        val dir = Files.createTempDirectory("MTE-missing")
+        val session = TerminalSession(1, Shell.Cmd, dir.resolve("deleted"))
+        try {
+            session.display(true)
+            session.resize(80, 12)
+            session.await("invalid path") { ended || status.isEmpty() }
+            assertTrue(session.ended)
+            assertContains(session.status, "工作目录不存在")
+        } finally {
+            session.close()
+            session.await("closed") { ended }
+            Files.deleteIfExists(dir)
+        }
+        Unit
+    }
+
+    @Test fun backgroundOutputKeepsScrollPosition() = checkShell(Shell.PowerShell) {
+        write("1..80 | % { 'LINE-' + \$_ }; Start-Sleep 2; 'DONE'; 1..20\r")
+        await("first batch") { "LINE-80" in lines() }
+        scrollTo(40)
+        await("scrolled") { screen.back == 40 }
+        val original = lines()
+        val history = screen.history
+        await("second batch") { screen.history >= history + 20 }
+        assertEquals(original, lines())
+    }
+
+    @Test fun concurrentSessionsAndMultilinePaste() = checkShell(Shell.Cmd) { dir ->
+        val other = TerminalSession(2, Shell.Cmd, dir)
+        try {
+            other.display(true)
+            other.resize(100, 12)
+            other.await("prompt") { lines().any { it.endsWith(">") } }
+            paste("set MTE_TEST=ONE\r\necho %MTE_TEST%\r\n")
+            other.paste("set MTE_TEST=TWO\necho %MTE_TEST%\n")
+            await("one") { "ONE" in lines() }
+            other.await("two") { "TWO" in lines() }
+            assertFalse("TWO" in lines() || "ONE" in other.lines())
+            other.close()
+            other.await("close") { ended }
+            write("echo STILL_RUNNING\r")
+            await("surviving session") { "STILL_RUNNING" in lines() }
+        } finally {
+            other.close()
+        }
+    }
+
+    @Test fun closeDuringCommandReleasesShell() = checkShell(Shell.PowerShell) {
+        write("Write-Output ('SHELL_PID=' + \$PID); Start-Sleep 60\r")
+        await("pid") { lines().any { it.startsWith("SHELL_PID=") } }
+        val pid = lines().first { it.startsWith("SHELL_PID=") }.substringAfter('=').toLong()
+        val shellProcess = ProcessHandle.of(pid).orElseThrow()
+        assertTrue(shellProcess.isAlive)
+        close()
+        await("process termination") { ended && !shellProcess.isAlive }
+    }
+
+    @Test fun fileTargetUsesParentAndClsClearsScreen() = checkShell(Shell.Cmd) { dir ->
+        val file = Files.createFile(dir.resolve("测试 文件.txt"))
+        val tab = TerminalSession(2, Shell.Cmd, file)
+        try {
+            tab.display(true)
+            tab.resize(110, 14)
+            tab.await("file prompt") { lines().any { it.endsWith(">") } }
+            tab.write("echo %CD%\r")
+            tab.await("working directory") { lines().any { it.equals(dir.toString(), true) } }
+            tab.write("echo CLEAR_THIS\r")
+            tab.await("before cls") { "CLEAR_THIS" in lines() }
+            tab.write("cls\r")
+            tab.await("cls") { lines().none { it.contains("CLEAR_THIS") } && lines().any { it.endsWith(">") } }
+        } finally {
+            tab.close()
+            tab.await("close file tab") { ended }
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test fun keyboardSequences() {
+        assertEquals("\u0003", keySequence(Key.C, ctrl = true))
+        assertEquals("\u0004", keySequence(Key.D, ctrl = true))
+        assertNull(keySequence(Key.V, ctrl = true, alt = true))
+        assertEquals("\t", keySequence(Key.Tab))
+        assertEquals("\u001b[Z", keySequence(Key.Tab, shift = true))
+        assertEquals("\u001b[1;5D", keySequence(Key.DirectionLeft, ctrl = true))
+        assertEquals("\u001b[3;5~", keySequence(Key.Delete, ctrl = true))
+        assertEquals("\u001bOP", keySequence(Key.F1))
+        assertEquals("\u001b[24;2~", keySequence(Key.F12, shift = true))
+        assertEquals("\u001b", keySequence(Key.Escape))
+    }
+
+    @Test fun copySoftWrapAndWideCharacters() {
+        fun row(s: String) = TerminalLine(TerminalLine.TextEntry(TextStyle(), CharBuffer(s.toCharArray(), 0, s.length)))
+        val screen = Screen(listOf(row("a中\uE000").apply { isWrapped = true }, row("b   "), row("c")), 0, 0, 0, 0)
+        val text = screen.render(Color.Black, Color.White, false).text
+        assertEquals("a中\nb   \nc", text)
+        assertEquals("a中b\nc", screen.copyText(text, TextRange(text.length, 0)))
+        assertEquals("b\nc", screen.copyText(text, TextRange(3, text.length)))
+    }
+
+    @Test fun ansiColorAndHighVolume() = checkShell(Shell.PowerShell) {
+        write("1..5200; Write-Host -ForegroundColor Red 'COLOR_OK'\r")
+        await("bounded output") { "COLOR_OK" in lines() && screen.history == 5000 }
+        val frame = screen
+        for (dark in listOf(false, true)) {
+            val fg = if (dark) Color.White else Color.Black
+            val rendered = frame.render(fg, if (dark) Color.Black else Color.White, dark)
+            val index = rendered.text.lastIndexOf("COLOR_OK")
+            val color = rendered.spanStyles.first { index in it.start until it.end }.item.color
+            assertTrue(color.red > color.blue && color.red > color.green, "$color")
+        }
+        scrollTo(9000)
+        await("oldest") { screen.back == 5000 }
+        write("100+11\r")
+        await("back to live") { screen.back == 0 && "111" in lines() }
+    }
+}

@@ -5,7 +5,7 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.*
-import androidx.compose.foundation.text.input.*
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
@@ -96,7 +96,7 @@ private fun TerminalColor?.resolve(default: Color, dark: Boolean): Color {
     return Color(channel((n - 16) / 36), channel((n - 16) / 6 % 6), channel((n - 16) % 6))
 }
 
-private fun Screen.render(fg: Color, bg: Color, dark: Boolean) = buildAnnotatedString {
+internal fun Screen.render(fg: Color, bg: Color, dark: Boolean) = buildAnnotatedString {
     lines.forEachIndexed { i, line ->
         if (i != 0) append('\n')
         for (entry in line.entries) {
@@ -117,16 +117,31 @@ private fun Screen.render(fg: Color, bg: Color, dark: Boolean) = buildAnnotatedS
     }
 }
 
-private fun keySequence(event: KeyEvent): String? {
-    if (event.type != KeyEventType.KeyDown) return null
-    val code = event.key.nativeKeyCode
-    if (event.isCtrlPressed && !event.isAltPressed && code in 65..90) return (code - 64).toChar().toString()
-    val mod = 1 + (if (event.isShiftPressed) 1 else 0) + (if (event.isAltPressed) 2 else 0) + (if (event.isCtrlPressed) 4 else 0)
+internal fun Screen.copyText(text: String, selection: TextRange): String = buildString {
+    val start = selection.min.coerceAtMost(text.length)
+    val end = selection.max.coerceAtMost(text.length)
+    var row = 0
+    for (i in 0 until start) if (text[i] == '\n') row++
+    for (i in start until end) {
+        if (text[i] != '\n') append(text[i])
+        else if (!lines[row++].isWrapped) {
+            while (endsWith(' ')) deleteCharAt(lastIndex)
+            append('\n')
+        }
+    }
+    while (endsWith(' ')) deleteCharAt(lastIndex)
+}
+
+internal fun keySequence(key: Key, ctrl: Boolean = false, alt: Boolean = false, shift: Boolean = false): String? {
+    val code = key.nativeKeyCode
+    if (ctrl && !alt && code in 65..90) return (code - 64).toChar().toString()
+    val mod = 1 + (if (shift) 1 else 0) + (if (alt) 2 else 0) + (if (ctrl) 4 else 0)
     val prefix = if (mod == 1) "\u001b[" else "\u001b[1;$mod"
-    return when (event.key) {
+    fun tilde(n: Int) = "\u001b[" + n + (if (mod == 1) "~" else ";$mod~")
+    return when (key) {
         Key.Enter, Key.NumPadEnter -> "\r"
-        Key.Backspace -> if (event.isCtrlPressed) "\u0017" else "\u007f"
-        Key.Tab -> if (event.isShiftPressed) "\u001b[Z" else "\t"
+        Key.Backspace -> if (ctrl) "\u0017" else "\u007f"
+        Key.Tab -> if (shift) "\u001b[Z" else "\t"
         Key.Escape -> "\u001b"
         Key.DirectionUp -> prefix + "A"
         Key.DirectionDown -> prefix + "B"
@@ -134,13 +149,13 @@ private fun keySequence(event: KeyEvent): String? {
         Key.DirectionLeft -> prefix + "D"
         Key.MoveHome -> prefix + "H"
         Key.MoveEnd -> prefix + "F"
-        Key.Delete -> "\u001b[3~"
-        Key.Insert -> "\u001b[2~"
-        Key.PageUp -> "\u001b[5~"
-        Key.PageDown -> "\u001b[6~"
+        Key.Delete -> tilde(3)
+        Key.Insert -> tilde(2)
+        Key.PageUp -> tilde(5)
+        Key.PageDown -> tilde(6)
         else -> when (code) {
-            in 112..115 -> "\u001bO" + "PQRS"[code - 112]
-            in 116..123 -> "\u001b[" + listOf(15,17,18,19,20,21,23,24)[code - 116] + "~"
+            in 112..115 -> (if (mod == 1) "\u001bO" else prefix) + "PQRS"[code - 112]
+            in 116..123 -> tilde(listOf(15,17,18,19,20,21,23,24)[code - 116])
             else -> null
         }
     }
@@ -166,7 +181,7 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
         if (viewport.width > 0 && viewport.height > 0)
             session.resize((viewport.width / cell).toInt().coerceIn(10, 600), (viewport.height / line).toInt().coerceIn(2, 200))
     }
-    val input = rememberTextFieldState()
+    var input by remember { mutableStateOf(TextFieldValue()) }
     val focus = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
@@ -175,8 +190,7 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     fun copy() {
         if (selection.collapsed) return
-        val text = output.text.substring(selection.min.coerceAtMost(output.length), selection.max.coerceAtMost(output.length))
-        clipboard.setText(AnnotatedString(text.lines().joinToString("\n") { it.trimEnd() }))
+        clipboard.setText(AnnotatedString(screen.copyText(output.text, selection)))
         selection = TextRange.Zero
     }
     fun paste() { clipboard.getText()?.text?.let(session::paste) }
@@ -184,16 +198,6 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
     DisposableEffect(session) {
         session.display(true)
         onDispose { session.display(false); panel.focused = false }
-    }
-    LaunchedEffect(input) {
-        snapshotFlow { input.composition == null && input.text.isNotEmpty() }.collect {
-            if (it && input.composition == null) {
-                val text = input.text.toString()
-                input.edit { replace(0, length, "") }
-                selection = TextRange.Zero
-                session.write(text)
-            }
-        }
     }
     val selected = if (selection.collapsed || selection.max > output.length) output else buildAnnotatedString {
         append(output)
@@ -204,20 +208,27 @@ private fun TerminalGrid(panel: TerminalPanelState, session: TerminalSession, mo
         .onPreviewKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown || input.composition != null) false
             else when {
-                e.isCtrlPressed && e.key == Key.C && (!selection.collapsed || e.isShiftPressed) -> { copy(); true }
-                e.isCtrlPressed && e.key == Key.V || e.isShiftPressed && e.key == Key.Insert -> { paste(); true }
+                e.isCtrlPressed && !e.isAltPressed && e.key == Key.C && (!selection.collapsed || e.isShiftPressed) -> { copy(); true }
+                e.isCtrlPressed && !e.isAltPressed && e.key == Key.V || e.isShiftPressed && e.key == Key.Insert -> { paste(); true }
                 e.isShiftPressed && e.key == Key.PageUp -> { session.scroll(screen.lines.size); true }
                 e.isShiftPressed && e.key == Key.PageDown -> { session.scroll(-screen.lines.size); true }
-                else -> keySequence(e)?.let { selection = TextRange.Zero; session.write(it); true } ?: false
+                else -> keySequence(e.key, e.isCtrlPressed, e.isAltPressed, e.isShiftPressed)?.let { selection = TextRange.Zero; session.write(it); true } ?: false
             }
         }) {
         BasicText(selected, Modifier.fillMaxSize(), style = style, softWrap = false, onTextLayout = { layout = it })
         val x = (screen.x * cell).roundToInt().coerceIn(0, max(0, viewport.width - 2))
         val y = (screen.y * line + first).roundToInt().coerceAtLeast(0)
-        BasicTextField(input, Modifier.offset { IntOffset(x, y) }.width(160.dp).height((font + 6).dp)
+        BasicTextField(input, onValueChange = { next ->
+            // Forward commits before the next key event (notably Enter), leaving IME preedit local.
+            if (next.composition == null && next.text.isNotEmpty()) {
+                selection = TextRange.Zero
+                session.write(next.text)
+                input = TextFieldValue()
+            } else input = next
+        }, modifier = Modifier.offset { IntOffset(x, y) }.width(160.dp).height((font + 6).dp)
             .focusRequester(focus).onFocusChanged { focused = it.isFocused; panel.focused = focused },
             textStyle = style, cursorBrush = SolidColor(Color.Transparent),
-            lineLimits = TextFieldLineLimits.SingleLine, readOnly = session.ended)
+            singleLine = true, readOnly = session.ended)
         Canvas(Modifier.fillMaxSize().pointerInput(session) {
             awaitPointerEventScope {
                 var anchor = 0

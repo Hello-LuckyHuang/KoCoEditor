@@ -12,6 +12,7 @@ import com.pty4j.PtyProcessBuilder
 import com.pty4j.WinSize
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 
@@ -32,13 +33,13 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
         reset()
     }
     private val buffer = TerminalTextBuffer(80, 24, styles, 5000)
-    private val terminal = JediTerminal(this, buffer, styles)
     @Volatile private var displayed = false
     @Volatile private var cursorShown = true
     @Volatile private var bracketed = false
-    @Volatile private var back = 0
+    private val back = AtomicInteger()
     @Volatile private var caption = shell.label
     @Volatile private var process: PtyProcess? = null
+    private val terminal = JediTerminal(this, buffer, styles)
     var screen by mutableStateOf(Screen(emptyList(), 0, -1, 0, 0))
         private set
     var status by mutableStateOf("正在启动…")
@@ -56,17 +57,17 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
                 buffer.lock()
                 val frame = try {
                     val history = buffer.historyLinesCount
-                    val offset = back.coerceIn(0, history)
+                    val offset = back.updateAndGet { it.coerceIn(0, history) }
                     Screen(List(buffer.height) { buffer.getLine(it - offset).copy() },
                         terminal.cursorX - 1, if (cursorShown) terminal.cursorY - 1 + offset else -1, history, offset)
                 } finally { buffer.unlock() }
                 screen = frame
             }
         }
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val size = sizes.receive()
-                val folder = if (Files.isDirectory(directory)) directory else directory.parent
+                val folder = if (Files.isRegularFile(directory)) directory.toAbsolutePath().parent else directory
                 require(folder != null && Files.isDirectory(folder)) { "终端工作目录不存在" }
                 val exe = Path.of(System.getenv("SystemRoot"), "System32", shell.args.first())
                 val pty = PtyProcessBuilder().setCommand((listOf(exe.toString()) + shell.args.drop(1)).toTypedArray())
@@ -122,9 +123,12 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
         }
     }
     fun resize(columns: Int, rows: Int) { sizes.trySend(TermSize(columns, rows)) }
-    fun scroll(lines: Int) = scrollTo(back + lines)
+    fun scroll(lines: Int) {
+        back.updateAndGet { (it + lines).coerceIn(0, screen.history) }
+        redraw.trySend(Unit)
+    }
     fun scrollTo(offset: Int) {
-        back = offset.coerceIn(0, screen.history)
+        back.set(offset.coerceIn(0, screen.history))
         redraw.trySend(Unit)
     }
     fun paste(text: String) {
@@ -135,7 +139,7 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
     fun write(text: String) = sendString(text, true)
     override fun sendString(string: String, userInput: Boolean) = sendBytes(string.toByteArray(), userInput)
     override fun sendBytes(response: ByteArray, userInput: Boolean) {
-        if (userInput && back != 0) scroll(-back)
+        if (userInput && back.getAndSet(0) != 0) redraw.trySend(Unit)
         if (!ended) input.trySend(response)
     }
     fun close() {
@@ -146,13 +150,19 @@ internal class TerminalSession(val id: Int, val shell: Shell, val directory: Pat
     override fun setCursor(x: Int, y: Int) { redraw.trySend(Unit) }
     override fun setCursorVisible(visible: Boolean) { cursorShown = visible; redraw.trySend(Unit) }
     override fun setBracketedPasteMode(enabled: Boolean) { bracketed = enabled }
-    override fun useAlternateScreenBuffer(enabled: Boolean) { back = 0 }
+    override fun useAlternateScreenBuffer(enabled: Boolean) { back.set(0) }
     override fun getWindowTitle() = caption
     override fun setWindowTitle(windowTitle: String) { caption = windowTitle }
     override fun getSelection(): TerminalSelection? = null
     override fun ambiguousCharsAreDoubleWidth() = false
     override fun setCursorShape(cursorShape: CursorShape?) = Unit
-    override fun scrollArea(top: Int, size: Int, dy: Int) = Unit
+    override fun scrollArea(top: Int, size: Int, dy: Int) {
+        // JediTerm moves rows into history only for upward scrolls starting at row 1.
+        // Count rows even when the history ring is full and its size no longer grows.
+        if (top == 1 && dy < 0 && back.get() > 0) {
+            back.updateAndGet { if (it == 0) 0 else it - dy }
+        }
+    }
     override fun terminalMouseModeSet(mode: MouseMode) = Unit
     override fun setMouseFormat(format: MouseFormat) = Unit
     override fun beep() = Unit
