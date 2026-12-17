@@ -12,6 +12,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -116,14 +118,18 @@ private fun ProjectPopup(ws: Workspace, offset: Int, dismiss: () -> Unit) {
                 if (other === ws) ws.sidebar = true else windows[other]?.invoke()
             })
         }
-        history.filterNot { it in opened }.forEachIndexed { i, path ->
-            add(ProjectEntry(path.projectName, path = path, section = if (i == 0) "最近的项目" else null, recent = true) {
+        history.filterNot { it in opened }.forEach { path ->
+            add(ProjectEntry(path.projectName, path = path, recent = true) {
                 ws.openProject(path)
             })
         }
     }
     var selected by remember { mutableIntStateOf(-1) }
-    val list = rememberLazyListState()
+    val windowHeight = LocalWindowInfo.current.containerSize.height
+    val maxHeight = with(LocalDensity.current) {
+        (windowHeight.toDp() - 48.dp).coerceIn(1.dp, 525.dp)
+    }
+    val recentStart = entries.indexOfFirst { it.recent }.let { if (it < 0) entries.size else it }
     fun pick(item: ProjectEntry) { dismiss(); item.run() }
     fun forget(path: Path) { selected = -1; scope.launch { refresh(path) } }
     Popup(alignment = Alignment.TopStart, offset = IntOffset(0, offset + 3),
@@ -138,43 +144,71 @@ private fun ProjectPopup(ws: Workspace, offset: Int, dismiss: () -> Unit) {
                 else -> false
             }
         }) {
-        Box(Modifier.width(398.dp).heightIn(max = 525.dp).controlSurface(Surface, Island, Line).padding(5.dp)) {
-            LazyColumn(Modifier.fillMaxWidth().padding(end = 9.dp), state = list) {
-                itemsIndexed(entries) { i, entry ->
-                    entry.section?.let { section ->
-                        Box(Modifier.padding(6.dp, 5.dp).fillMaxWidth().height(1.dp).background(Line))
-                        Label(section, Modifier.padding(start = 9.dp, bottom = 4.dp), Muted, true)
-                    }
-                    val interaction = remember { MutableInteractionSource() }
-                    val hover by interaction.collectIsHoveredAsState()
-                    val path = entry.path
-                    Row(Modifier.fillMaxWidth().height(if (path == null) 29.dp else 49.dp)
-                        .choiceSurface(interaction, selected == i)
-                        .clickable(interaction, indication = null) { pick(entry) }.padding(horizontal = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        if (path == null) {
-                            Icon(entry.icon)
-                            Label(entry.title)
-                            if (i == 1) { Spacer(Modifier.weight(1f)); Label("Ctrl+Shift+O", color = Muted) }
-                        } else {
-                            Badge(path, false)
-                            Column(Modifier.weight(1f)) {
-                                Label(entry.title, bold = path == ws.root)
-                                BasicText(remember(path) { shortPath(path) }, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis, style = TextStyle(color = Muted, fontSize = 12.sp))
-                            }
-                            if (entry.recent && (hover || selected == i)) {
-                                IconButton("x", "从最近项目移除", compact = true) { forget(path) }
-                            } else if (path == ws.root) Label("当前", color = Accent)
+        Column(Modifier.width(398.dp).heightIn(max = maxHeight)
+            .controlSurface(Surface, Island, Line).padding(5.dp)) {
+            val hasRecent = recentStart < entries.size
+            // Keep room for the recent list even with many open project windows.
+            val reserved = if (hasRecent) minOf(132.dp, maxHeight * .45f) else 0.dp
+            ProjectList(entries.subList(0, recentStart), 0, selected, ws.root, ::pick, ::forget,
+                Modifier.heightIn(max = (maxHeight - 10.dp - reserved).coerceAtLeast(0.dp)))
+            if (hasRecent) {
+                ProjectSection("最近的项目")
+                ProjectList(entries.subList(recentStart, entries.size), recentStart, selected,
+                    ws.root, ::pick, ::forget, Modifier.weight(1f, fill = false))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProjectSection(title: String) {
+    Box(Modifier.padding(6.dp, 5.dp).fillMaxWidth().height(1.dp).background(Line))
+    Label(title, Modifier.padding(start = 9.dp, bottom = 4.dp), Muted, true)
+}
+
+@Composable
+private fun ProjectList(entries: List<ProjectEntry>, start: Int, selected: Int, root: Path?,
+    pick: (ProjectEntry) -> Unit, forget: (Path) -> Unit, modifier: Modifier) {
+    val list = rememberLazyListState()
+    Box(modifier.fillMaxWidth()) {
+        LazyColumn(Modifier.fillMaxWidth().padding(end = 10.dp), state = list) {
+            itemsIndexed(entries) { index, entry ->
+                val i = start + index
+                entry.section?.let { ProjectSection(it) }
+                val interaction = remember { MutableInteractionSource() }
+                val hover by interaction.collectIsHoveredAsState()
+                val path = entry.path
+                Row(Modifier.fillMaxWidth().height(if (path == null) 29.dp else 49.dp)
+                    .choiceSurface(interaction, selected == i)
+                    .clickable(interaction, indication = null) { pick(entry) }.padding(horizontal = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    if (path == null) {
+                        Icon(entry.icon)
+                        Label(entry.title)
+                        if (i == 1) { Spacer(Modifier.weight(1f)); Label("Ctrl+Shift+O", color = Muted) }
+                    } else {
+                        Badge(path, false)
+                        Column(Modifier.weight(1f)) {
+                            Label(entry.title, bold = path == root)
+                            BasicText(remember(path) { shortPath(path) }, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, style = TextStyle(color = Muted, fontSize = 12.sp))
                         }
+                        if (entry.recent && (hover || selected == i)) {
+                            IconButton("x", "从最近项目移除", compact = true) { forget(path) }
+                        } else if (path == root) Label("当前", color = Accent)
                     }
                 }
             }
-            VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.matchParentSize().wrapContentWidth(Alignment.End))
         }
-        LaunchedEffect(selected) {
-            if (selected >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == selected && it.offset >= 0 &&
-                    it.offset + it.size <= list.layoutInfo.viewportEndOffset }) list.scrollToItem(selected)
+        if (list.canScrollForward || list.canScrollBackward) {
+            VerticalScrollbar(rememberScrollbarAdapter(list),
+                Modifier.matchParentSize().wrapContentWidth(Alignment.End))
         }
+    }
+    val target = selected - start
+    LaunchedEffect(target, entries.size) {
+        if (target in entries.indices && list.layoutInfo.visibleItemsInfo.none {
+                it.index == target && it.offset >= 0 && it.offset + it.size <= list.layoutInfo.viewportEndOffset
+            }) list.scrollToItem(target)
     }
 }
