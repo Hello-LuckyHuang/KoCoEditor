@@ -346,6 +346,36 @@ internal class DocumentState(
     var firstLine by mutableStateOf(initial.firstLine)
         private set
 
+    // Drag samples are intentionally small. The minimap can read a wider window
+    // without replacing the interactive page or delaying the next scroll sample.
+    suspend fun overviewPage(snapshot: TextFile, at: Long, radius: Int): Page {
+        val collapsed = folds
+        val source = withContext(Dispatchers.IO) {
+            val center = snapshot.visiblePage(at, collapsed)
+            val rows = ArrayDeque(center.rows)
+            var before = center.index(at)
+            while (before < radius && rows.first().offset > snapshot.bom) {
+                ensureActive()
+                val edge = rows.first().offset
+                val previous = snapshot.visiblePage(edge - 1, collapsed).rows
+                    .takeWhile { it.end <= edge }.takeLast(radius - before)
+                if (previous.isEmpty() || previous.first().offset >= edge) break
+                for (row in previous.asReversed()) rows.addFirst(row)
+                before += previous.size
+            }
+            while (rows.size - before < radius && rows.last().end < snapshot.size) {
+                ensureActive()
+                val edge = rows.last().end
+                val next = snapshot.visiblePage(edge, collapsed).rows
+                    .dropWhile { it.offset < edge }.take(radius - (rows.size - before))
+                if (next.isEmpty() || next.last().end <= edge) break
+                rows.addAll(next)
+            }
+            Page(rows, before)
+        }
+        return project(source, snapshot)
+    }
+
     private suspend fun project(source: Page, snapshot: TextFile): Page {
         while (true) {
             val layout = wrapping ?: return source
@@ -1086,11 +1116,25 @@ internal class DocumentState(
         animate(if (abs(lines) < 1.0) 65.0 else 125.0)
     }
 
+    // A fully loaded short document can use visual rows directly, including
+    // the fraction of a row at the bottom of a non-integral viewport.
+    fun dragOverviewRows(to: Double) {
+        if (stopped || locked || loadingEdit) return
+        halt()
+        editingHeaders = emptyList()
+        position = maxPosition * to.coerceIn(0.0, 1.0)
+        refresh()
+    }
+
+    private var dragSpan = 0.0
+
     fun drag(to: Double, held: Boolean) {
         if (stopped || locked || loadingEdit) return
         adjusting = held
         fraction = to.coerceIn(0.0, 1.0)
-        val dest = file.bom + (fraction * scrollSpan).roundToLong()
+        // Keep the same byte range even if a transient page includes both ends.
+        if (!dragging) dragSpan = scrollSpan
+        val dest = file.bom + (fraction * dragSpan).roundToLong()
         if (!dragging) {
             editingHeaders = emptyList()
             halt()

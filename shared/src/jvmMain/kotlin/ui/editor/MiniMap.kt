@@ -21,6 +21,7 @@ import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.text.*
 import com.helloluckyhuang.mytextediter.ui.components.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.conflate
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import kotlin.math.*
@@ -102,35 +103,65 @@ private suspend fun raster(slice: Slice, syntax: Syntax, theme: List<Int>, dark:
 }
 
 // Keep the scale constant as the page cache moves. Only the viewport moves for short files.
-private class MapLayout(doc: DocumentState, height: Float, pitch: Float) {
-    val rows = doc.page.rows
+private class MapLayout(doc: DocumentState, data: Raster?, height: Float, pitch: Float) {
+    val page = data?.slice?.page ?: doc.page
+    val rows = page.rows
     val step = max(pitch, height / MAX_ROWS)
-    val capacity = max(1f, height / step)
-    val visible = min(rows.size.toFloat(), doc.height.toFloat() / doc.heightOfRow)
-    val complete: Boolean = rows[0].offset == doc.file.bom.toLong() && rows.last().end == doc.file.size
-    val top = doc.top + doc.pixelOffset.toFloat() / doc.heightOfRow
-    val travel = (min(capacity, rows.size.toFloat()) - visible).coerceAtLeast(0f)
-    val range = (rows.size - visible).coerceAtLeast(0f)
-    val fraction: Float = if (complete && range > 0f) top / range else doc.fraction.toFloat()
-    val firstRow = (top - travel * fraction).coerceIn(0f, (rows.size - capacity).coerceAtLeast(0f))
-    val slider = (top - firstRow) * step
+    val capacity = height / step
+    val visible = doc.height.toFloat() / doc.heightOfRow
+    val local = doc.page.rows.size <= MAX_ROWS && doc.page.rows.first().offset == doc.file.bom.toLong() &&
+        doc.page.rows.last().end == doc.file.size
+    val range = (doc.page.rows.size - visible).coerceAtLeast(0f)
     val span = min(height, visible * step)
+    val track = if (local) min(height, doc.page.rows.size * step) else height
+    val travel = (track - span).coerceAtLeast(0f)
+    private val subRow = doc.pixelOffset.toFloat() / doc.heightOfRow
+    val fraction = if (local && range > 0) ((doc.top + subRow) / range).coerceIn(0f, 1f)
+        else doc.fraction.toFloat()
+    // Only the image is constrained by available rows. Keep the thumb on the
+    // full track even while the renderer is finishing a different window.
+    val slider = travel * fraction
+    private val start = data?.slice?.start ?: 0
+    private val end = start + (data?.changes?.size ?: rows.size)
+    val firstRow = (page.index(doc.offset) + subRow - slider / step)
+        .coerceIn(start.toFloat(), max(start.toFloat(), end - capacity))
     fun y(i: Int) = (i - firstRow) * step
 }
 
 @Composable
 internal fun MiniMap(doc: DocumentState, syntax: Syntax, problems: List<Mark>, changes: Boolean) {
-    val page = doc.page
+    val file = doc.file
     val theme = Palette.editor
     val dark = Palette.dark
     val normal = InkColor.toArgb()
     val tabs = TAB_SIZE
-    val block by remember(doc) { derivedStateOf { (doc.top / MAX_ROWS - 1).coerceAtLeast(0) * MAX_ROWS } }
-    val slice = Slice(page, block)
     var cache by remember(doc) { mutableStateOf<Raster?>(null) }
-    LaunchedEffect(slice, syntax, theme, dark, normal, tabs, changes) {
-        cache = withContext(Dispatchers.Default) {
-            raster(slice, syntax, theme, dark, normal, tabs) { changes && doc.isModified(it) }
+    val currentCache by rememberUpdatedState(cache)
+    LaunchedEffect(doc, file, syntax, theme, dark, normal, tabs, changes) {
+        // Finish a bounded frame even during rapid scrolling, then take the newest
+        // request. Cancelling every read on every drag sample starves the renderer.
+        var last: Slice? = null
+        snapshotFlow { Slice(doc.page, doc.top / 96 * 96) }.conflate().collect {
+            if (file !== doc.file) return@collect
+            val at = doc.offset
+            var page = doc.page
+            val top = page.index(at)
+            val radius = MAX_ROWS + 96
+            if ((top < radius && page.rows.first().offset > file.bom) ||
+                (page.rows.size - top < radius && page.rows.last().end < file.size)) {
+                try {
+                    page = doc.overviewPage(file, at, radius)
+                } catch (e: CancellationException) { throw e }
+                catch (_: java.io.IOException) { return@collect }
+                catch (_: IllegalStateException) { return@collect }
+            }
+            val slice = Slice(page, max(0, page.index(at) - radius))
+            if (slice == last) return@collect
+            last = slice
+            val next = withContext(Dispatchers.Default) {
+                raster(slice, syntax, theme, dark, normal, tabs) { changes && doc.isModified(it) }
+            }
+            if (file === doc.file) cache = next
         }
     }
     val interaction = remember { MutableInteractionSource() }
@@ -166,16 +197,16 @@ internal fun MiniMap(doc: DocumentState, syntax: Syntax, problems: List<Mark>, c
                             doc.enqueue { doc.scroll(delta) }
                             p.consume()
                         } else if (p.changedToDown() && event.buttons.isPrimaryPressed) {
-                            val map = MapLayout(doc, size.height.toFloat(), pitch.toPx())
-                            local = map.complete
-                            travel = if (local) map.travel * map.step else size.height - map.span
+                            val map = MapLayout(doc, currentCache, size.height.toFloat(), pitch.toPx())
+                            local = map.local
+                            travel = map.travel
                             if (y !in map.slider..map.slider + map.span) {
                                 val row = (map.firstRow + y / map.step - map.visible / 2).roundToInt()
                                 if (y < map.y(map.rows.size))
                                     doc.seek(map.rows[row.coerceIn(map.rows.indices)].offset)
                             }
                             anchor = y
-                            start = MapLayout(doc, size.height.toFloat(), pitch.toPx()).fraction
+                            start = MapLayout(doc, currentCache, size.height.toFloat(), pitch.toPx()).fraction
                             value = start
                             held = true
                             moved = false
@@ -184,10 +215,8 @@ internal fun MiniMap(doc: DocumentState, syntax: Syntax, problems: List<Mark>, c
                             if (travel > 0 && (moved || y != anchor)) {
                                 moved = true
                                 value = (start + (y - anchor) / travel).coerceIn(0f, 1f)
-                                if (local) {
-                                    val map = MapLayout(doc, size.height.toFloat(), pitch.toPx())
-                                    doc.seek(map.rows[(value * map.range).roundToInt().coerceIn(map.rows.indices)].offset)
-                                } else doc.drag(value.toDouble(), true)
+                                if (local) doc.dragOverviewRows(value.toDouble())
+                                else doc.drag(value.toDouble(), true)
                             }
                             if (!p.pressed) {
                                 held = false
@@ -202,14 +231,12 @@ internal fun MiniMap(doc: DocumentState, syntax: Syntax, problems: List<Mark>, c
                 held = false
             }
         }) {
-        val map = MapLayout(doc, size.height, pitch.toPx())
+        val map = MapLayout(doc, cache, size.height, pitch.toPx())
         val pad = 4.dp.toPx()
         drawLine(border.copy(alpha = .55f), Offset.Zero, Offset(0f, size.height))
         val data = cache
         if (data != null) {
-            val old = data.slice.page
-            val base = if (old === doc.page) data.slice.start
-                else doc.top - old.index(doc.offset) + data.slice.start
+            val base = data.slice.start
             val h = (data.changes.size * map.step).roundToInt()
             drawImage(data.image, dstOffset = IntOffset(pad.roundToInt(), map.y(base).roundToInt()),
                 dstSize = IntSize(max(1, (size.width - 2 * pad).roundToInt()), h), filterQuality = FilterQuality.Low)
@@ -218,8 +245,8 @@ internal fun MiniMap(doc: DocumentState, syntax: Syntax, problems: List<Mark>, c
         }
         fun band(from: Long, to: Long, color: Color, x: Float, width: Float) {
             if (to < map.rows.first().offset || from > map.rows.last().end) return
-            val a = doc.page.index(from)
-            val b = doc.page.index(max(from, to - 1))
+            val a = map.page.index(from)
+            val b = map.page.index(max(from, to - 1))
             drawRect(color, Offset(x, map.y(a)), Size(width, max(2f, (b - a + 1) * map.step)))
         }
         if (doc.start != doc.end) band(doc.start, doc.end, selection.copy(alpha = .62f), pad, size.width - 2 * pad)
