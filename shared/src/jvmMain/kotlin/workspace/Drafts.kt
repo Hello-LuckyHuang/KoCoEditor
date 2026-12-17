@@ -81,7 +81,7 @@ internal suspend fun Workspace.restoreDrafts() {
                 continue
             }
             val tab = existing?.also { it.install(draft.loaded) }
-                ?: Editor(scope, draft.loaded, this).also { tabs.add(it) }
+                ?: Editor(scope, draft.loaded, this).also { register(it) }
             tab.restoreDirty(path)
             tab.doc.outputEncoding = draft.output
             tab.doc.eol = draft.eol

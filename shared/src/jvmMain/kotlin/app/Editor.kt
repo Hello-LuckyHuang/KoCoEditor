@@ -33,7 +33,11 @@ import java.nio.file.Path
 import kotlinx.coroutines.*
 import org.eclipse.lsp4j.Position
 
-internal data class Loaded(val file: TextFile, val page: Page, val caret: Long, val error: String? = null)
+internal data class Loaded(val file: TextFile, val page: Page, val caret: Long, val error: String? = null,
+    val transfer: WindowCopy? = null)
+internal data class WindowCopy(val dirty: Boolean, val name: String?, val eol: String, val originalEol: String,
+    val encoding: com.helloluckyhuang.mytextediter.text.Encoding, val language: String?, val readOnly: Boolean,
+    val indent: String, val external: Boolean, val pinned: Boolean)
 internal fun loadDocument(path: Path?, at: Long = 0, cursor: Long? = null): Loaded {
     val file = if (path == null) TextFile.empty() else TextFile.open(path)
     return Loaded(file, file.editorPage(at), cursor ?: file.bom.toLong())
@@ -76,7 +80,8 @@ internal class Editor(
         if (runCatching { Files.deleteIfExists(backup) }.isSuccess) draftPath = null
         else status = "草稿未能清除：$backup"
     }
-    private var contentDirty by mutableStateOf(false)
+    private var baselineDirty = initial.transfer?.dirty == true
+    private var contentDirty by mutableStateOf(baselineDirty)
     val dirty get() = contentDirty || doc.outputEncoding != doc.file.encoding || doc.eol != doc.originalEol
     var status by mutableStateOf("")
     var help by mutableStateOf<String?>(null)
@@ -113,15 +118,75 @@ internal class Editor(
         result = ""
     }
     var keywords by mutableStateOf(emptyList<String>())
-    var doc by mutableStateOf(create(initial))
+    private val views = mutableStateMapOf<Any, DocumentState>()
+    var doc: DocumentState by mutableStateOf(create(initial, initial.transfer?.originalEol))
         private set
+    init {
+        initial.transfer?.let {
+            virtualName = it.name
+            doc.eol = it.eol
+            doc.outputEncoding = it.encoding
+            doc.setLanguage(it.language)
+            doc.readOnly = it.readOnly
+            doc.indentUnit = it.indent
+            external = it.external
+            pinned = it.pinned
+        }
+    }
+
+    fun windowCopy(group: Any): Loaded {
+        val source = view(group).takeIf { it.file === doc.file } ?: doc
+        val page = source.sourcePage
+        return Loaded(doc.file, page.copy(anchor = page.index(source.offset)), source.caret, transfer = WindowCopy(contentDirty,
+            virtualName, doc.eol, doc.originalEol, doc.outputEncoding, doc.languageOverride, doc.readOnly,
+            doc.indentUnit, external, pinned))
+    }
+
+    fun view(key: Any) = views[key] ?: doc
+    fun duplicateView(from: Any, to: Any) {
+        views.putIfAbsent(from, doc)
+        views[to] = (view(from).takeIf { it.file === doc.file } ?: doc).forkView()
+        preview = false
+    }
+    fun focusView(key: Any): Boolean {
+        val target = view(key)
+        if (target === doc) return true
+        if (busy || doc.loadingEdit || doc.hasPendingCommands || target.file !== doc.file || target.loadingEdit) return false
+        target.copyOptions(doc)
+        doc = target
+        code?.dismiss()
+        return true
+    }
+    fun releaseView(key: Any) {
+        val removed = views.remove(key) ?: return
+        if (removed === doc && views.isNotEmpty()) {
+            val remaining = views.entries.first()
+            val next = remaining.value
+            if (next.file === doc.file && !doc.loadingEdit && !doc.hasPendingCommands) {
+                next.copyOptions(doc)
+                doc = next
+            } else {
+                // Keep the authoritative revision if a background view is still catching up.
+                views[remaining.key] = doc
+                next.stop()
+            }
+        }
+        if (removed !== doc) removed.stop()
+        if (views.size == 1) views.clear()
+    }
+    private fun stopViews() {
+        views.values.forEach { if (it !== doc) it.stop() }
+        views.clear()
+        doc.stop()
+    }
     val path get() = doc.file.path
     val title get() = (if (dirty) "* " else "") + (path?.toString() ?: virtualName ?: "未命名") + "  —  " + NAME
 
-    private fun create(data: Loaded, savedEol: String? = null) = DocumentState(scope, data.file, data.page,
+    private fun create(data: Loaded, savedEol: String? = null): DocumentState = DocumentState(scope, data.file, data.page,
         { if (!busy) status = it }, { edited ->
             if (edited) preview = false
-            contentDirty = edited || draftPath != null
+            contentDirty = baselineDirty || edited || draftPath != null
+            if (views.isNotEmpty()) views.values.forEach { if (it !== doc) it.mirror(doc) }
             searchJob?.cancel()
             previous = ""
             result = ""
@@ -133,10 +198,10 @@ internal class Editor(
         request?.cancel()
         searchJob?.cancel()
         code?.close()
-        doc.stop()
+        stopViews()
     }
 
-    fun close() = workspace.closeTabs(listOf(this))
+    fun close() = workspace.closeViews(workspace.groups.current, listOf(this))
 
     fun confirmClose(done: () -> Unit) = doc.enqueue { guard(done) }
 
@@ -152,11 +217,20 @@ internal class Editor(
     internal fun install(data: Loaded, saved: Boolean = false) {
         if (!saved || code?.path != data.file.path) stopServer()
         val oldDoc = doc
-        oldDoc.stop()
+        val keys = views.keys.toList()
+        val positions = views.toMap()
+        val selected = keys.firstOrNull { views[it] === oldDoc }
+        stopViews()
+        baselineDirty = false
         doc = create(data, if (saved) oldDoc.eol else null).also {
             it.indentUnit = oldDoc.indentUnit
             it.readOnly = oldDoc.readOnly
             it.setLanguage(oldDoc.languageOverride)
+        }
+        if (selected != null) for (key in keys) if (key !== selected) {
+            duplicateView(selected, key)
+            val old = positions[key] ?: continue
+            view(key).restoreView(old, saved && old.file.encoding == doc.file.encoding && old.file.size == doc.file.size)
         }
         if (saved) code?.sync(saved = true)
         help = null

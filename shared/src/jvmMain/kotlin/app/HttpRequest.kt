@@ -60,7 +60,7 @@ internal fun Editor.sendRequest() {
             val tab = Editor(workspace.scope, loaded, workspace)
             tab.doc.readOnly = true
             tab.virtualName = "HTTP 响应"
-            workspace.tabs.add(tab)
+            workspace.register(tab)
             workspace.activate(tab)
             status = "已收到 HTTP 响应"
         } catch (e: CancellationException) { throw e }

@@ -32,7 +32,7 @@ private fun List<MenuItem>.next(index: Int, step: Int): Int {
 }
 
 @Composable
-internal fun MainMenuPopup(offset: Int, items: List<MenuItem>, switch: (Int) -> Unit, dismiss: () -> Unit) {
+internal fun MainMenuPopup(offset: Int, items: List<MenuItem>, switch: (Int) -> Unit, width: Dp = 285.dp, dismiss: () -> Unit) {
     var index by remember { mutableIntStateOf(-1) }
     var expanded by remember { mutableIntStateOf(-1) }
     var child by remember { mutableIntStateOf(-1) }
@@ -73,7 +73,7 @@ internal fun MainMenuPopup(offset: Int, items: List<MenuItem>, switch: (Int) -> 
                 else -> false
             }
         }) {
-        MenuList(items, index, hover = { i ->
+        MenuList(items, index, width = width, hover = { i ->
             index = i
             child = -1
             expanded = if (items[i].enabled && items[i].children.isNotEmpty()) i else -1
@@ -98,10 +98,10 @@ internal fun ScrollToSelection(list: LazyListState, index: Int) {
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun MenuList(items: List<MenuItem>, index: Int, hover: (Int) -> Unit, select: (Int) -> Unit,
-                     submenu: @Composable (Int) -> Unit = {}) {
+                     width: Dp = 285.dp, submenu: @Composable (Int) -> Unit = {}) {
     val list = rememberLazyListState()
     ScrollToSelection(list, index)
-    Box(Modifier.width(285.dp).heightIn(max = 520.dp).controlSurface(Surface, Island, Line).padding(4.dp)) {
+    Box(Modifier.width(width).heightIn(max = 520.dp).controlSurface(Surface, Island, Line).padding(4.dp)) {
         LazyColumn(state = list) {
             itemsIndexed(items) { i, item ->
                 if (item.divider) Box(Modifier.padding(7.dp, 4.dp).height(1.dp).fillMaxWidth().background(Line))

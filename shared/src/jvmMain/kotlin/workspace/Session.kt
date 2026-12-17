@@ -70,13 +70,13 @@ internal fun Workspace.restoreSession(automatic: Boolean = false) {
                             doc.copy(caret = safe)
                         }.getOrNull()
                     }
-                    if (loaded != null) tabs.add(Editor(scope, loaded, this@restoreSession).apply {
+                    if (loaded != null) register(Editor(scope, loaded, this@restoreSession).apply {
                         pinned = data.getProperty("pin$i").toBoolean()
                     })
                 }
             }
             changing = false
-            if (blank != null && tabs.size > 1) { tabs.remove(blank); blank.dispose() }
+            if (blank != null && tabs.size > 1) { unregister(blank); blank.dispose() }
             (tabs.firstOrNull { it.path?.toString() == data.getProperty("active") } ?: tabs.firstOrNull())?.let(::activate)
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { if (!automatic) message(e.message ?: "无法恢复工作区") }

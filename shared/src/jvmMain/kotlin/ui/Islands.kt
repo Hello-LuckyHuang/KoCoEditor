@@ -60,11 +60,16 @@ private fun StartAction(icon: String, title: String, shortcut: String, run: () -
 }
 
 @Composable
-internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
+internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val active = ws.active
-    val tabs = ws.tabs
+    val active = group.selected
+    val tabs = group.tabs
+    val focused = ws.groups.current === group
+    fun newTab() {
+        group.selected?.let { ws.focusGroup(group, it) }
+        ws.newTab()
+    }
     var menu by remember { mutableStateOf<Editor?>(null) }
     LaunchedEffect(active, tabs.size) {
         val i = active?.let { tabs.indexOf(it) } ?: -1
@@ -79,7 +84,7 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
         val prefs = Appearance.current
         LazyRow(Modifier.weight(1f).fillMaxHeight().pointerInput(prefs.doubleNew) {
             if (prefs.doubleNew) detectTapGestures(onDoubleTap = { at ->
-                if (list.layoutInfo.visibleItemsInfo.none { at.x >= it.offset && at.x < it.offset + it.size }) ws.newTab()
+                if (list.layoutInfo.visibleItemsInfo.none { at.x >= it.offset && at.x < it.offset + it.size }) newTab()
             })
         }.pointerInput(list) {
             awaitPointerEventScope {
@@ -97,6 +102,7 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
         }, state = list) {
             items(tabs, key = { it }) { tab ->
                 val selected = active === tab
+                fun close() = ws.closeViews(group, listOf(tab))
                 val interaction = remember { MutableInteractionSource() }
                 val hover by interaction.collectIsHoveredAsState()
                 val path = tab.path
@@ -120,7 +126,7 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                             drawContent()
                             if (selected) {
                                 val inset = 7.dp.toPx()
-                                drawRoundRect(Accent, Offset(inset, size.height - 2.dp.toPx()),
+                                drawRoundRect(if (focused) Accent else Muted, Offset(inset, size.height - 2.dp.toPx()),
                                     Size(size.width - 2 * inset, 2.dp.toPx()), CornerRadius(1.dp.toPx()))
                             }
                         }.pointerInput(tab) {
@@ -128,7 +134,7 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     if (event.type == PointerEventType.Press) when {
-                                        event.buttons.isTertiaryPressed -> tab.close()
+                                        event.buttons.isTertiaryPressed -> close()
                                         event.buttons.isSecondaryPressed -> menu = tab
                                     }
                                 }
@@ -146,9 +152,9 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                                 }
                             }
                         }.combinedClickable(interactionSource = interaction, indication = null,
-                            onClick = { ws.activate(tab) }, onDoubleClick = {
-                                if (prefs.doubleClose) tab.close()
-                                else { ws.activate(tab); tab.preview = false; tab.pinned = true }
+                            onClick = { ws.focusGroup(group, tab) }, onDoubleClick = {
+                                if (prefs.doubleClose) close()
+                                else { ws.focusGroup(group, tab); tab.preview = false; tab.pinned = true }
                             })
                         .padding(start = 10.dp, end = 5.dp),
                         contentAlignment = Alignment.CenterStart) {
@@ -160,28 +166,21 @@ internal fun TabStrip(ws: Workspace, trace: StartupTrace?) {
                         }
                         Box(Modifier.align(Alignment.CenterEnd).size(20.dp)) {
                             if (tab.dirty && !hover) {
-                                Icon("circle", Accent, Modifier.size(20.dp).clip(CompactShape).clickable { tab.close() }.padding(5.dp))
-                            } else IconButton("x", "关闭标签", compact = true, onClick = tab::close)
+                                Icon("circle", Accent, Modifier.size(20.dp).clip(CompactShape).clickable { close() }.padding(5.dp))
+                            } else IconButton("x", "关闭标签", compact = true, onClick = ::close)
                         }
                     }
                     if (menu === tab && tab in tabs) {
-                        val i = tabs.indexOf(tab)
-                        fun close(group: List<Editor>) = ws.closeTabs(group.filterNot { it.pinned })
-                        val offset = with(LocalDensity.current) { IntOffset(2.dp.roundToPx(), 35.dp.roundToPx()) }
-                        CommandPopup(offset, listOf(
-                            Command(if (tab.pinned) "取消固定" else "固定标签") { tab.pinned = !tab.pinned },
-                            Command("关闭标签", "Ctrl+W", tab::close),
-                            Command("关闭其他标签") { close(tabs - tab) },
-                            Command("关闭左侧标签") { close(tabs.take(i)) },
-                            Command("关闭右侧标签") { close(tabs.drop(i + 1)) },
-                            Command("关闭全部未固定标签") { close(tabs.toList()) },
-                            Command("重新打开关闭的标签", "Ctrl+Shift+T", ws::reopen)
-                        )) { menu = null }
+                        val offset = with(LocalDensity.current) { 35.dp.roundToPx() }
+                        MainMenuPopup(offset, tabMenu(ws, group, tab), switch = {}, width = 332.dp) { menu = null; ws.refocus() }
                     }
                 }
             }
         }
-        IconButton("plus", "新建标签  Ctrl+N", onClick = ws::newTab)
+        if (active != null) IconButton("split-editor", "向右拆分  Ctrl+\\") {
+            ws.divide(group, active, Direction.Right)
+        }
+        IconButton("plus", "新建标签  Ctrl+N", onClick = ::newTab)
         Spacer(Modifier.width(5.dp))
     }
 }

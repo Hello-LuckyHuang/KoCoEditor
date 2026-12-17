@@ -49,9 +49,10 @@ internal fun Explorer(ws: Workspace) {
     var pendingDrop by remember(base) { mutableStateOf<Pair<Path, Boolean>?>(null) }
     LaunchedEffect(prefs.sorting, prefs.exclusions) { tree.refresh() }
     LaunchedEffect(path, base, prefs.reveal) { if (path != null && prefs.reveal) tree.reveal(path) }
-    LaunchedEffect(tree.rows, path) {
-        val i = tree.rows.indexOfFirst { it.path == path }
-        if (i >= 0 && path in tree.selected && list.layoutInfo.visibleItemsInfo.none { it.index == i }) list.scrollToItem(i)
+    LaunchedEffect(tree.rows, tree.selected) {
+        val selected = tree.selected.singleOrNull() ?: return@LaunchedEffect
+        val i = tree.rows.indexOfFirst { it.path == selected }
+        if (i >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == i }) list.scrollToItem(i)
     }
     fun open(node: Node, pin: Boolean = false) {
         if (node.directory) tree.toggle(node.path) else ws.open(node.path, pin = pin && !Appearance.current.previewTabs, preview = !pin && Appearance.current.previewTabs)

@@ -599,11 +599,11 @@ internal class DocumentState(
     private fun readCaret(
         at: Long, collapsed: FoldState = foldState, motion: FoldMotion? = null,
         keepViewport: Boolean = false, revision: Revision? = null, edit: TextEdit? = null,
-        onCommit: (() -> Unit)? = null, resume: (() -> Unit)? = null
+        mirror: Boolean = false, onCommit: (() -> Unit)? = null, resume: (() -> Unit)? = null
     ) {
         val headers = if (edit != null && edit.from >= offset) sticky().takeWhile { it.header < edit.from } else emptyList()
         halt()
-        val oldOffset = offset
+        val oldOffset = if (mirror) at else offset
         val fraction = position - top
         val snapshot = revision?.file ?: file
         val oldSource = sourcePage
@@ -627,7 +627,7 @@ internal class DocumentState(
                         Annotations(oldGuides?.shifted(oldSource, edit), shifted, headers)
                     }
                 } else null
-                val word = if (revision != null && revision.caret == revision.mark && featuresReady &&
+                val word = if (!mirror && revision != null && revision.caret == revision.mark && featuresReady &&
                     Appearance.current.occurrences) withContext(Dispatchers.Default) {
                     prepareEditedWord(source, at, snapshot.charset)
                 } else null
@@ -663,7 +663,7 @@ internal class DocumentState(
                     motion.before.page.index(motion.block.header) - motion.before.top <= visibleRows) {
                     foldMotion = motion
                 }
-                if (revision != null) changed(file !== original)
+                if (mirror) pendingMirror = null else if (revision != null) changed(file !== original)
                 if (resume != null) commands.addFirst(resume)
                 drain()
             } catch (e: CancellationException) {
@@ -790,8 +790,63 @@ internal class DocumentState(
     private data class Revision(val file: TextFile, val caret: Long, val mark: Long, val collapsed: FoldState, val others: List<Span>, val column: Boolean)
     private fun state() = Revision(file, caret, mark, foldState, secondary, columnMode)
     private class History(val revision: Revision, val edit: TextEdit)
-    private val undoStack = ArrayDeque<History>()
-    private val redoStack = ArrayDeque<History>()
+    private var undoStack = ArrayDeque<History>()
+    private var redoStack = ArrayDeque<History>()
+
+    // Views share immutable file revisions and history, never geometry or scrolling jobs.
+    fun forkView(): DocumentState {
+        val view = DocumentState(scope, original, sourcePage, report, changed, caret, originalEol)
+        view.file = file
+        view.caret = caret
+        view.mark = mark
+        view.foldState = foldState
+        view.undoStack = undoStack
+        view.redoStack = redoStack
+        view.languageOverride = languageOverride
+        view.copyOptions(this)
+        view.position = sourcePage.index(offset).toDouble()
+        return view
+    }
+
+    fun restoreView(old: DocumentState, sameOffsets: Boolean) {
+        if (sameOffsets) {
+            caret = old.caret
+            mark = old.mark
+            secondary = old.secondary
+            horizontal = old.horizontal
+        }
+        seek(old.offset.coerceAtMost(file.size))
+    }
+
+    fun copyOptions(source: DocumentState) {
+        eol = source.eol
+        outputEncoding = source.outputEncoding
+        indentUnit = source.indentUnit
+        readOnly = source.readOnly
+        if (languageOverride != source.languageOverride) setLanguage(source.languageOverride)
+    }
+
+    private var pendingMirror: Revision? = null
+    private var mirrorTop = 0L
+
+    // Coalesce rapid edits without making the input view wait for other pages.
+    fun mirror(source: DocumentState) {
+        val edit = source.lastEdit ?: return
+        val before = pendingMirror ?: state()
+        fun mapped(at: Long) = (edit.map(at) ?: edit.from).coerceIn(source.file.bom.toLong(), source.file.size)
+        mirrorTop = mapped(if (pendingMirror == null) offset else mirrorTop)
+        val folds = before.collapsed.all.mapNotNull {
+            when {
+                it.end < edit.from -> it
+                it.header > edit.to -> it.copy(header = mapped(it.header), body = mapped(it.body), end = mapped(it.end))
+                else -> null
+            }
+        }
+        val next = Revision(source.file, mapped(before.caret), mapped(before.mark), FoldState(folds), emptyList(), false)
+        pendingMirror = next
+        editingJob?.cancel()
+        readCaret(mirrorTop, next.collapsed, keepViewport = true, revision = next, mirror = true)
+    }
 
     private fun restore(from: ArrayDeque<History>, to: ArrayDeque<History>) {
         if (readOnly) return report("当前标签为只读，点击状态栏的锁即可解除")

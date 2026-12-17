@@ -22,7 +22,7 @@ internal class MenuItem(
     val divider: Boolean = false, val action: () -> Unit
 )
 
-private class MenuBuilder(val ws: Workspace) {
+internal class MenuBuilder(val ws: Workspace) {
     val items = mutableListOf<MenuItem>()
     private var separate = false
     private val editor = ws.active
@@ -146,6 +146,7 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
             item("搜索", "Ctrl+Shift+F") { ws.show(Panel.Search) }
             section()
             val settings = Appearance.current
+            if (tab != null) submenu("拆分和移动") { splitCommands(ws.groups.current, tab) }
             submenu("外观") {
                 document("放大", "Ctrl++") { action(Action.Larger) }
                 document("缩小", "Ctrl+-") { action(Action.Smaller) }
@@ -165,11 +166,11 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
             item("转到文件…", "Ctrl+P") { ws.show(Panel.Quick) }
             document("转到定义", "F12") { language(Feature.DEFINITION) }
             document("转到行…", "Ctrl+G") { searchMode(line = true) }
-            document("转到配对括号", "Ctrl+\\") { doc.jumpPair() }
+            document("转到配对括号", "Ctrl+Shift+\\") { doc.jumpPair() }
             document("下一条诊断", "F8") { language(problem = true) }
             section()
-            item("上一个编辑器", "Ctrl+Shift+Tab", ws.tabs.size > 1) { ws.cycleTab(-1) }
-            item("下一个编辑器", "Ctrl+Tab", ws.tabs.size > 1) { ws.cycleTab(1) }
+            item("上一个编辑器", "Ctrl+Shift+Tab", ws.groups.current.tabs.size > 1) { ws.cycleTab(-1) }
+            item("下一个编辑器", "Ctrl+Tab", ws.groups.current.tabs.size > 1) { ws.cycleTab(1) }
             item("在资源管理器中显示", enabled = path != null) { path?.let { ws.tree.system(it, "reveal") } }
         }
         MainMenu.Run -> {

@@ -206,15 +206,7 @@ internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) 
                 exit = shrinkHorizontally(tween(Appearance.duration(145)), shrinkTowards = Alignment.Start) + fadeOut(tween(Appearance.duration(115)))) {
                 Row { Explorer(ws) }
             }
-            Column(Modifier.weight(1f).fillMaxHeight().clip(Island).background(Surface)) {
-                AnimatedVisibility(editor != null,
-                    enter = expandVertically(tween(Appearance.duration(140)), expandFrom = Alignment.Top) + fadeIn(tween(Appearance.duration(120))),
-                    exit = shrinkVertically(tween(Appearance.duration(140)), shrinkTowards = Alignment.Top) + fadeOut(tween(Appearance.duration(100)))) {
-                    TabStrip(ws, trace)
-                }
-                if (editor == null) EmptyWorkspace(ws, trace)
-                else key(editor) { EditorContent(editor, trace) }
-            }
+            Box(Modifier.weight(1f).fillMaxHeight()) { EditorPanes(ws, ws.groups.root, trace) }
         }
         if (editor != null && Appearance.current.statusBar) key(editor.doc) { StatusBar(editor) } else Spacer(Modifier.height(4.dp))
     }
@@ -224,16 +216,17 @@ internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) 
 }
 
 @Composable
-private fun ColumnScope.EditorContent(editor: Editor, trace: StartupTrace?) {
+internal fun ColumnScope.EditorContent(editor: Editor, trace: StartupTrace?,
+    doc: com.helloluckyhuang.mytextediter.editor.DocumentState, focused: Boolean) {
     if (editor.external) Row(Modifier.fillMaxWidth().padding(5.dp, 3.dp).controlSurface(tone(Color(0xFFFFF2D7), 0xFF594628)), verticalAlignment = Alignment.CenterVertically) {
         Label("磁盘文件已更改或移除", Modifier.weight(1f).padding(start = 10.dp))
         ButtonText("重新加载") { editor.workspace.reload(editor) }
         ButtonText("稍后提醒") { editor.external = false }
     }
-    if (editor.search) SearchBar(editor)
+    if (focused && editor.search) SearchBar(editor)
     Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
-    UnifiedTextBox(editor, Modifier.weight(1f).fillMaxWidth(), trace)
-    editor.help?.let { message ->
+    UnifiedTextBox(editor, Modifier.weight(1f).fillMaxWidth(), trace, doc, focused)
+    if (focused) editor.help?.let { message ->
         Row(Modifier.fillMaxWidth().padding(5.dp, 3.dp).controlSurface(Paper).padding(start = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Label("语言服务", Modifier.weight(1f), Accent, true)

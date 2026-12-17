@@ -98,8 +98,7 @@ private fun InputSession(doc: DocumentState, lines: SkiaLines, focus: FocusReque
 
 @Composable
 @Suppress("DEPRECATION")
-internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTrace?) {
-    val doc = editor.doc
+internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTrace?, doc: DocumentState, focusedPane: Boolean) {
     // A frame callback alone can run before the initial draw. Wait for the
     // actual highlighted document, then let the window finish that frame.
     val firstPaint = remember(doc) { CompletableDeferred<Unit>() }
@@ -112,7 +111,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
     val size = with(density) { editor.zoom.sp.toPx() }
     val syntax = remember(doc.languageId, editor.keywords) { Syntax(doc.languageId, editor.keywords) }
     val settings = Appearance.current
-    val occurrences = if (doc.featuresReady) rememberOccurrences(doc, editor.code, settings) else null
+    val occurrences = if (focusedPane && doc.featuresReady) rememberOccurrences(doc, editor.code, settings) else null
     val delimiter = if (settings.alignColumns && !settings.wrap && doc.featuresReady) {
         when (editor.path?.fileName?.toString()?.substringAfterLast('.')?.lowercase()) {
             "csv" -> ','
@@ -162,8 +161,8 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
         measure(viewport)
     }
 
-    LaunchedEffect(doc, editor.focus, editor.search, editor.prompt) {
-        if (!editor.search && editor.prompt == null) focus.requestFocus()
+    LaunchedEffect(doc, focusedPane, editor.focus, editor.search, editor.prompt) {
+        if (focusedPane && !editor.search && editor.prompt == null) focus.requestFocus()
     }
     LaunchedEffect(doc, active, doc.blinkKey, settings.blink) {
         visible = true
@@ -209,12 +208,12 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
         Row(Modifier.weight(1f)) {
             Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()
                 .onSizeChanged { viewport = it; measure(it) }
-                .onPreviewKeyEvent { editor.key(it, active) }) {
+                .onPreviewKeyEvent { focusedPane && editor.doc === doc && editor.key(it, active) }) {
                 if (settings.picture.isNotBlank() && doc.featuresReady) EditorBackground(settings)
                 Canvas(Modifier.fillMaxSize()) {
                     if (doc.uses(lines)) {
                         drawIntoCanvas {
-                            lines.draw(it.skiaCanvas, doc, active && visible, editor.code?.problems.orEmpty(), hoveredSticky, hoveredFold, occurrences?.value, caretX?.value, editor.code?.hints.orEmpty())
+                            lines.draw(it.skiaCanvas, doc, focusedPane && active && visible, editor.code?.problems.orEmpty(), hoveredSticky, hoveredFold, occurrences?.value, caretX?.value, editor.code?.hints.orEmpty())
                         }
                         trace?.painted(false)
                         if (!firstPaint.isCompleted) firstPaint.complete(Unit)
@@ -237,6 +236,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                             pointer = if (e.type == PointerEventType.Exit) Offset.Unspecified else pos
                             when (e.type) {
                                 PointerEventType.Press -> {
+                                    if (c.isConsumed || editor.doc !== doc || editor.workspace.active !== editor) continue
                                     focus.requestFocus()
                                     editor.code?.dismiss()
                                     if (e.buttons.isSecondaryPressed) {
@@ -339,7 +339,7 @@ internal fun UnifiedTextBox(editor: Editor, modifier: Modifier, trace: StartupTr
                         }
                     }
                 }
-                if (language != null && language.choices.isNotEmpty()) {
+                if (focusedPane && language != null && language.choices.isNotEmpty()) {
                     val (x, y) = lines.caretXY(doc)
                     CompletionPopup(language, IntOffset(max(0, x), max(0, y + lines.lineHeight)))
                 }

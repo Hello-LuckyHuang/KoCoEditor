@@ -20,10 +20,18 @@ internal class Workspace(
 ) {
     private fun editor(data: Loaded) = Editor(scope, data, this)
     val tabs = mutableStateListOf<Editor>().apply {
-        if (initial.file.path != null) add(editor(initial))
+        if (initial.file.path != null || initial.transfer != null) add(editor(initial))
     }
-    var active by mutableStateOf(tabs.firstOrNull())
-        private set
+    val groups = EditorGroups(tabs)
+    val active get() = groups.current.selected
+    fun register(tab: Editor) {
+        tabs.add(tab)
+        groups.current.add(tab)
+    }
+    fun unregister(tab: Editor) {
+        groups.forget(tab)
+        tabs.remove(tab)
+    }
     private var emptyPrompt by mutableStateOf<Prompt?>(initial.error?.let(Prompt::Message))
     var prompt: Prompt?
         get() = active?.prompt ?: emptyPrompt
@@ -59,21 +67,27 @@ internal class Workspace(
         selectTab(tab)
     }
 
-    private fun selectTab(tab: Editor) {
-        active = tab
+    fun focusGroup(group: EditorGroup, tab: Editor, secondary: Boolean = false) {
+        if (blocked || tab !in tabs) return
+        opening?.cancel()
+        selectTab(tab, group, secondary)
+    }
+
+    private fun selectTab(tab: Editor, group: EditorGroup = groups.owner(tab) ?: groups.current, secondary: Boolean = false) {
+        if (!groups.select(group, tab, secondary)) return
         tab.lastUsed = System.nanoTime()
         tab.focus++
     }
 
     private fun trimTabs(replacePreview: Boolean = false) {
         val limit = Appearance.current.tabLimit.toIntOrNull() ?: 0
-        val candidates = tabs.filter { it !== active && !it.pinned && !it.busy && !it.dirty &&
+        val candidates = tabs.filter { it !== active && !groups.shared(it) && groups.owner(it)?.selected !== it && !it.pinned && !it.busy && !it.dirty &&
             !it.doc.loadingEdit && !it.doc.hasPendingCommands && it.prompt == null }
             .sortedBy { it.lastUsed }
-        val remove = candidates.filter { replacePreview && it.preview }.toMutableList()
+        val remove = candidates.filter { replacePreview && it.preview && it in groups.current.tabs }.toMutableList()
         if (limit > 0) remove += (candidates - remove.toSet()).take((tabs.size - limit - remove.size).coerceAtLeast(0))
         if (remove.isNotEmpty()) {
-            tabs.removeAll(remove.toSet())
+            remove.forEach(::unregister)
             remove.forEach { it.dispose() }
         }
     }
@@ -81,7 +95,7 @@ internal class Workspace(
     fun newTab() {
         if (blocked) return
         val tab = editor(loadDocument(null))
-        tabs.add(tab)
+        register(tab)
         activate(tab)
         trimTabs()
     }
@@ -152,11 +166,11 @@ internal class Workspace(
             return
         }
         val placeholder = active?.takeIf {
-            tabs.size == 1 && it.path == null && !it.pinned && !it.dirty && it.doc.file.size == 0L &&
+            tabs.size == 1 && groups.leaves.size == 1 && it !in groups.current.paired && it.path == null && !it.pinned && !it.dirty && it.doc.file.size == 0L &&
                 !it.doc.loadingEdit && !it.doc.hasPendingCommands
         }
-        val tab = existing ?: editor(checkNotNull(loaded)).also { tabs.add(it) }
-        if (placeholder != null) { tabs.remove(placeholder); placeholder.dispose() }
+        val tab = existing ?: editor(checkNotNull(loaded)).also { register(it) }
+        if (placeholder != null) { unregister(placeholder); placeholder.dispose() }
         if (pin) tab.pinned = true
         if (existing == null || !preview || pin) tab.preview = preview && !pin
         selectTab(tab)
@@ -185,7 +199,33 @@ internal class Workspace(
         else closeTabs(tabs.toList(), true)
     }
 
-    fun closeTabs(items: List<Editor>, window: Boolean = false) {
+    fun closeViews(group: EditorGroup, items: List<Editor>) {
+        if (blocked || group !in groups.leaves) return
+        val targets = items.filter { it in group.tabs }
+        val (shared, last) = targets.partition { groups.shared(it) }
+        if (shared.any { it.busy || it.doc.loadingEdit || it.doc.hasPendingCommands }) return
+        fun finish() {
+            shared.forEach { groups.remove(group, it) }
+            active?.let { selectTab(it, groups.current, groups.secondary) }
+        }
+        if (last.isEmpty()) finish() else closeTabs(last, afterClose = ::finish)
+    }
+
+    fun transfer(group: EditorGroup, tab: Editor, move: Boolean) {
+        if (blocked || tab !in group.tabs || tab.busy || tab.doc.loadingEdit || tab.doc.hasPendingCommands) return
+        val openWindow = external ?: return
+        openWindow(tab.windowCopy(group))
+        if (!move) return
+        groups.remove(group, tab)
+        if (groups.owner(tab) == null) {
+            tabs.remove(tab)
+            tab.clearDraft()
+            tab.dispose()
+        }
+        active?.let { selectTab(it, groups.current, groups.secondary) }
+    }
+
+    fun closeTabs(items: List<Editor>, window: Boolean = false, afterClose: () -> Unit = {}) {
         if (blocked || !window && items.isEmpty()) return
         opening?.cancel()
         val previous = active
@@ -230,17 +270,17 @@ internal class Workspace(
                 tab.dispose()
             }
             canReopen = closed.isNotEmpty()
+            afterClose()
             if (tabs.isEmpty() && root == null && Appearance.current.closeEmpty) closeTabs(emptyList(), true) else refocus()
         }
         advance()
     }
 
     private fun detachTabs(items: List<Editor>, previous: Editor?) {
-        val index = previous?.let { tabs.indexOf(it) } ?: 0
-        val removed = items.toSet()
-        val next = tabs.drop(index.coerceAtLeast(0)).firstOrNull { it !in removed }
-        tabs.removeAll(removed)
-        active = next ?: tabs.lastOrNull()
+        val restore = previous?.let { groups.owner(it) }
+        items.forEach(::unregister)
+        if (previous != null && previous in tabs && restore != null) selectTab(previous, restore)
+        else active?.let { selectTab(it) }
     }
 
     fun tabsUnder(paths: List<Path>) = tabs.filter { tab -> paths.any { tab.path?.startsWith(it) == true } }
@@ -282,9 +322,8 @@ internal class Workspace(
                 if (restore.isNotEmpty()) {
                     restore.forEach { it.doc.lock(false) }
                     val remaining = order.filterNot { it in discard }
-                    remaining.forEachIndexed { i, tab -> if (tab in restore) tabs.add(i, tab) }
-                    if (previous != null && previous in restore) active = previous
-                    else if (active == null) active = tabs.firstOrNull()
+                    remaining.forEachIndexed { i, tab -> if (tab in restore) { tabs.add(i, tab); groups.current.add(tab) } }
+                    if (previous != null && previous in restore) selectTab(previous)
                 }
                 closed.removeAll { deleted(it) }
                 canReopen = closed.isNotEmpty()
@@ -366,11 +405,50 @@ internal class Workspace(
     }
 
     fun cycleTab(step: Int) {
-        active?.let { activate(tabs[(tabs.indexOf(it) + step).mod(tabs.size)]) }
+        val local = groups.current.tabs
+        active?.let { activate(local[(local.indexOf(it) + step).mod(local.size)]) }
+    }
+
+    private var chordUntil = 0L
+    private fun tabKey(event: KeyEvent, tab: Editor): Boolean {
+        val key = event.key
+        val ctrl = event.isCtrlPressed
+        val shift = event.isShiftPressed
+        val group = groups.current
+        if (key.nativeKeyCode in 16..18) return false
+        val chord = System.nanoTime() < chordUntil
+        chordUntil = 0
+        if (event.isAltPressed) {
+            if (ctrl || !shift) return false
+            when (key) {
+                Key.C -> copyPath(tab)
+                Key.R -> tab.path?.let { tree.system(it, "reveal") }
+                else -> return false
+            }
+        } else if (chord) {
+            val closable = group.tabs.filterNot { it.pinned }
+            when {
+                key == Key.Enter -> if (shift) tab.togglePin() else tab.preview = false
+                key == Key.W && !ctrl -> closeViews(group, closable)
+                key == Key.U && !ctrl -> closeViews(group, closable.filter { it.savedTab() })
+                key == Key.O && !ctrl -> transfer(group, tab, move = false)
+                key == Key.C && ctrl && shift -> copyPath(tab, true)
+                key == Key.Backslash && ctrl -> if (shift) toggleInner(group, tab) else divide(group, tab, Direction.Up)
+                else -> return false
+            }
+        } else if (ctrl && !shift) when (key) {
+            Key.K -> chordUntil = System.nanoTime() + (Appearance.current.chordTimeout.toLongOrNull() ?: 1000L)
+                .coerceIn(0L, 60000L) * 1_000_000
+            Key.F4 -> tab.close()
+            Key.Backslash -> divide(group, tab, Direction.Right)
+            else -> return false
+        } else return false
+        return true
     }
 
     fun key(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown || blocked) return false
+        if (active?.let { tabKey(event, it) } == true) return true
         if (event.isAltPressed && event.key == Key.One) { sidebar = !sidebar; return true }
         if (!event.isCtrlPressed || event.isAltPressed) return false
         val shift = event.isShiftPressed
@@ -394,4 +472,18 @@ internal class Workspace(
         opening?.cancel()
         tabs.forEach { it.dispose() }
     }
+}
+
+internal fun Editor.savedTab() = !dirty && !busy && !doc.loadingEdit && !doc.hasPendingCommands
+internal fun Editor.togglePin() {
+    pinned = !pinned
+    if (pinned) preview = false
+}
+
+internal fun Workspace.copyPath(tab: Editor, relative: Boolean = false) {
+    val path = tab.path ?: return
+    val value = if (relative) root?.takeIf { path.startsWith(it) }?.relativize(path) ?: return else path
+    val separator = if (relative) Appearance.current.relativeStyle else Appearance.current.pathStyle
+    val text = if (separator == "/" || separator == "\\") value.toString().replace(java.io.File.separator, separator) else value.toString()
+    active?.doc?.writeClipboard?.invoke(text)
 }
