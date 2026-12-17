@@ -93,44 +93,81 @@ internal class Workspace(
         opening = scope.launch {
             try {
                 val path = withContext(Dispatchers.IO) { target.toRealPath() }
-                val existing = tabs.firstOrNull { it.path == path }
-                val loaded = if (existing == null) withContext(Dispatchers.IO) { loadDocument(path) } else null
-                if (blocked || existing != null && existing !in tabs) return@launch
-                if (expected != null) {
-                    val current = existing?.doc?.file ?: loaded?.file ?: return@launch
-                    val valid = withContext(Dispatchers.IO) { expected.unchanged() && current.unchanged() }
-                    if (blocked || existing != null && existing !in tabs) return@launch
-                    if (!valid || current.encoding != expected.encoding || existing != null &&
-                        (existing.dirty || existing.doc.file !== current || existing.doc.loadingEdit || existing.doc.hasPendingCommands)) {
-                        message("文件已更改或有未保存的编辑，请保存并重新搜索")
-                        return@launch
-                    }
-                }
-                if (loaded != null && external != null && Appearance.current.externalWindow &&
-                    root?.let { !path.startsWith(it) } == true && hit == null && position == null) {
-                    external(loaded)
-                    return@launch
-                }
-                val placeholder = active?.takeIf {
-                    tabs.size == 1 && it.path == null && !it.pinned && !it.dirty && it.doc.file.size == 0L &&
-                        !it.doc.loadingEdit && !it.doc.hasPendingCommands
-                }
-                val tab = existing ?: editor(checkNotNull(loaded)).also { tabs.add(it) }
-                if (placeholder != null) { tabs.remove(placeholder); placeholder.dispose() }
-                if (pin) tab.pinned = true
-                if (existing == null || !preview || pin) tab.preview = preview && !pin
-                selectTab(tab)
-                trimTabs(tab.preview)
-                val file = tab.doc.file
-                val range = if (position != null && file.size <= FULL_ANALYSIS_LIMIT) withContext(Dispatchers.IO) {
-                    val byte = LanguageSnapshot(file).byteAt(position)
-                    Span(byte, byte)
-                } else hit
-                if (range != null && active === tab && file === tab.doc.file && range.end <= file.size)
-                    tab.doc.select(range.start, range.end)
+                openResolved(path, position, hit, pin, expected, preview)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { message(e.message ?: "打开失败") }
         }
+    }
+
+    fun openDropped(paths: List<Path>) {
+        if (blocked || paths.isEmpty()) return
+        // A normal open supersedes the previous request. Keep a drop in one job
+        // so files from the same gesture cannot cancel one another.
+        opening?.cancel()
+        opening = scope.launch {
+            var folder: Path? = null
+            val failures = mutableListOf<String>()
+            val seen = mutableSetOf<Path>()
+            for (target in paths) {
+                ensureActive()
+                if (blocked) return@launch
+                try {
+                    val (path, directory) = withContext(Dispatchers.IO) {
+                        val real = target.toRealPath()
+                        real to Files.isDirectory(real)
+                    }
+                    if (!seen.add(path)) continue
+                    if (directory) {
+                        if (folder == null) folder = path
+                    } else {
+                        openResolved(path)
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { failures += "${target.fileName} — ${e.message ?: "打开失败"}" }
+            }
+            if (blocked) return@launch
+            if (failures.isNotEmpty()) message(failures.joinToString("\n", prefix = "以下文件无法打开：\n", limit = 8))
+            else folder?.let(::dropped)
+        }
+    }
+
+    private suspend fun openResolved(path: Path, position: Position? = null, hit: Span? = null, pin: Boolean = false,
+                                     expected: TextFile? = null, preview: Boolean = false) {
+        val existing = tabs.firstOrNull { it.path == path }
+        val loaded = if (existing == null) withContext(Dispatchers.IO) { loadDocument(path) } else null
+        if (blocked || existing != null && existing !in tabs) return
+        if (expected != null) {
+            val current = existing?.doc?.file ?: loaded?.file ?: return
+            val valid = withContext(Dispatchers.IO) { expected.unchanged() && current.unchanged() }
+            if (blocked || existing != null && existing !in tabs) return
+            if (!valid || current.encoding != expected.encoding || existing != null &&
+                (existing.dirty || existing.doc.file !== current || existing.doc.loadingEdit || existing.doc.hasPendingCommands)) {
+                message("文件已更改或有未保存的编辑，请保存并重新搜索")
+                return
+            }
+        }
+        if (loaded != null && external != null && Appearance.current.externalWindow &&
+            root?.let { !path.startsWith(it) } == true && hit == null && position == null) {
+            external(loaded)
+            return
+        }
+        val placeholder = active?.takeIf {
+            tabs.size == 1 && it.path == null && !it.pinned && !it.dirty && it.doc.file.size == 0L &&
+                !it.doc.loadingEdit && !it.doc.hasPendingCommands
+        }
+        val tab = existing ?: editor(checkNotNull(loaded)).also { tabs.add(it) }
+        if (placeholder != null) { tabs.remove(placeholder); placeholder.dispose() }
+        if (pin) tab.pinned = true
+        if (existing == null || !preview || pin) tab.preview = preview && !pin
+        selectTab(tab)
+        trimTabs(tab.preview)
+        val file = tab.doc.file
+        val range = if (position != null && file.size <= FULL_ANALYSIS_LIMIT) withContext(Dispatchers.IO) {
+            val byte = LanguageSnapshot(file).byteAt(position)
+            Span(byte, byte)
+        } else hit
+        if (range != null && active === tab && file === tab.doc.file && range.end <= file.size)
+            tab.doc.select(range.start, range.end)
     }
 
     fun message(text: String) {

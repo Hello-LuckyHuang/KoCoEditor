@@ -23,7 +23,6 @@ import com.helloluckyhuang.mytextediter.ui.settings.themeDefaults
 import com.helloluckyhuang.mytextediter.workspace.restoreSession
 import com.helloluckyhuang.mytextediter.workspace.Workspace
 import java.nio.file.Path
-import kotlinx.coroutines.launch
 import org.jetbrains.skia.impl.Library
 
 private class EditorWindowState(val initial: Loaded, val trace: StartupTrace? = null, val startup: Boolean = false, val folder: Path? = null)
@@ -84,27 +83,12 @@ fun launchEditor(args: Array<String>) {
                 title = workspace.active?.title ?: NAME, icon = AppIcon
             ) {
                 DisposableEffect(workspace, window) {
-                    val previousDrop = window.dropTarget
-                    val drop = java.awt.dnd.DropTarget(window, object : java.awt.dnd.DropTargetAdapter() {
-                        override fun drop(event: java.awt.dnd.DropTargetDropEvent) {
-                            val flavor = java.awt.datatransfer.DataFlavor.javaFileListFlavor
-                            if (workspace.blocked || !event.isDataFlavorSupported(flavor)) { event.rejectDrop(); return }
-                            event.acceptDrop(java.awt.dnd.DnDConstants.ACTION_COPY)
-                            val file = runCatching { (event.transferable.getTransferData(flavor) as List<*>).firstOrNull() as? java.io.File }.getOrNull()
-                            event.dropComplete(file != null)
-                            if (file != null) scope.launch {
-                                val directory = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { file.isDirectory }
-                                if (directory) workspace.dropped(file.toPath()) else workspace.open(file.toPath())
-                            }
-                        }
-                    })
                     projects[workspace] = {
                         windowState.isMinimized = false
                         window.toFront()
                         window.requestFocus()
                     }
                     onDispose {
-                        if (window.dropTarget === drop) window.dropTarget = previousDrop
                         projects.remove(workspace)
                         if (tab.trace == null && Appearance.current.rememberBounds && windowState.placement == WindowPlacement.Floating)
                             Appearance.saveBounds(window.bounds)

@@ -3,11 +3,19 @@ package com.helloluckyhuang.mytextediter.ui
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.awtTransferable
+import java.awt.datatransfer.DataFlavor
+import java.awt.dnd.DnDConstants
+import java.awt.dnd.DropTargetDropEvent
+import java.io.File
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.*
@@ -163,6 +171,36 @@ private fun SearchBar(e: Editor) {
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun Modifier.externalFiles(ws: Workspace): Modifier {
+    val target = remember(ws) {
+        object : DragAndDropTarget {
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                if (ws.blocked) return false
+                val drop = event.nativeEvent as? DropTargetDropEvent ?: return false
+                // Explorer may propose MOVE. Opening files must never move the originals.
+                if (drop.sourceActions and DnDConstants.ACTION_COPY == 0) return false
+                val paths = try {
+                    drop.acceptDrop(DnDConstants.ACTION_COPY)
+                    val files = event.awtTransferable.getTransferData(DataFlavor.javaFileListFlavor) as? List<*>
+                    files.orEmpty().filterIsInstance<File>().map { it.toPath() }
+                } catch (e: Exception) {
+                    ws.message(e.message ?: "无法读取拖入的文件")
+                    return false
+                }
+                if (paths.isEmpty()) return false
+                ws.openDropped(paths)
+                return true
+            }
+        }
+    }
+    return dragAndDropTarget(
+        shouldStartDragAndDrop = { !ws.blocked && it.awtTransferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor) },
+        target = target
+    )
+}
+
 @Composable
 internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) {
     val editor = ws.active
@@ -188,7 +226,7 @@ internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) 
     }
     val dockSearch = ws.panel != null && ws.panel != Panel.Quick &&
         (prefs.findPlace == "侧栏" || prefs.findPlace == "随键位方案" && prefs.keymap == "VS Code")
-    Column(Modifier.fillMaxSize().background(Chrome).onPreviewKeyEvent(ws::key).onKeyEvent { editor?.key(it, false) == true }) {
+    Column(Modifier.fillMaxSize().externalFiles(ws).background(Chrome).onPreviewKeyEvent(ws::key).onKeyEvent { editor?.key(it, false) == true }) {
         Menus(ws, trace)
         Row(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp, start = 6.dp, end = 6.dp, bottom = 2.dp)) {
             if (dockSearch) ws.panel?.let { WorkspacePanel(ws, it, docked = true) }
