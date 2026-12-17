@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -113,9 +114,9 @@ private val choices = listOf(
         listOf("80%", "90%", "100%", "110%", "125%", "150%"), EditorSettings::zoom),
     Choice(SettingsPage.Appearance, "界面", "动态效果", "motion", "",
         listOf("跟随系统", "开", "关"), EditorSettings::motion),
-    Choice(SettingsPage.Editing, "字体", "行高", "lineHeight", "",
+    Choice(SettingsPage.Font, "字体", "行高", "lineHeight", "",
         listOf("1.2", "1.4", "20/13", "1.6", "1.8", "2"), EditorSettings::lineHeight),
-    Choice(SettingsPage.Editing, "字体", "字重", "weight", "",
+    Choice(SettingsPage.Font, "字体", "字重", "weight", "",
         listOf("300", "400", "500", "600", "700"), EditorSettings::weight),
     Choice(SettingsPage.Editing, "文本", "制表符长度", "tabSize", "",
         listOf("2", "3", "4", "6", "8"), EditorSettings::tabSize),
@@ -192,12 +193,12 @@ private val options = listOf(
         "将打开的文件加入最近列表", "recentFiles", EditorSettings::recentFiles) { change("recentFiles", it.toString()) },
     Option(SettingsPage.Appearance, "界面", "状态栏",
         "在窗口底部显示光标位置、编码、分支等", "statusBar", EditorSettings::statusBar) { change("statusBar", it.toString()) },
-    Option(SettingsPage.Editing, "字体", "连字",
+    Option(SettingsPage.Font, "字体", "连字",
         "字体支持时把 ->、=== 等显示为连字", "ligatures", EditorSettings::ligatures) { change("ligatures", it.toString()) },
-    Option(SettingsPage.Editing, "字体", "斜体注释",
+    Option(SettingsPage.Font, "字体", "斜体注释",
         "以斜体显示代码注释", "italic", EditorSettings::italic) { change("italic", it.toString()) },
-    Option(SettingsPage.Editing, "字体", "滚轮缩放",
-        "按住 Ctrl（macOS 为 ⌘）滚动滚轮，缩放编辑区、终端、Markdown 预览、PDF 和图片", "wheelZoom", EditorSettings::wheelZoom) { change("wheelZoom", it.toString()) },
+    Option(SettingsPage.Font, "字体", "滚轮缩放",
+        "按住 Ctrl 并滚动鼠标滚轮，调整当前编辑器的字号。", "wheelZoom", EditorSettings::wheelZoom) { change("wheelZoom", it.toString()) },
     Option(SettingsPage.Editing, "文本", "完整显示超长行",
         "超过 10000 字符的行不截断，超出部分不着色", "longLines", EditorSettings::longLines) { change("longLines", it.toString()) },
     Option(SettingsPage.Editing, "显示", "行号",
@@ -310,13 +311,17 @@ internal fun SettingsWindow(ws: Workspace) {
     fun clearFilter() = filter.setTextAndPlaceCursorAtEnd("")
     val showFont = if (filtering) matches("正文字体 系统字体 字体名称 font family") || keyword == SettingsPage.Font.title else page == SettingsPage.Font
     val showSize = if (filtering) matches("字体与字号 字体大小 字号 font size 缩放") else page == SettingsPage.Font
-    val visible = remember(page, keyword, Appearance.current.uiLanguage) {
+    val (fontOptions, visible) = remember(page, keyword, Appearance.current.uiLanguage) {
         options.filter { if (filtering) matches(it.keywords + " " + uiText(it.name)) else it.page == page }
+            .partition { it.page == SettingsPage.Font }
     }
-    val entries = choices.filter { if (filtering) matches("${it.page.title} ${uiText(it.title)} ${it.title} ${it.section} ${it.hint} ${it.id}") else page == it.page }
+    val (fontChoices, entries) = choices.filter { if (filtering) matches("${it.page.title} ${uiText(it.title)} ${it.title} ${it.section} ${it.hint} ${it.id}") else page == it.page }
+        .partition { it.page == SettingsPage.Font }
     val showThemes = if (filtering) matches("导入 VS Code 配色主题 import vscode theme") else page == SettingsPage.Appearance
     val showServer = if (filtering) matches("语言服务器命令 高级参数 项目服务器选择 LSP server") else page == SettingsPage.Server
-    val count = entries.size + visible.size + listOf(showFont, showSize, showThemes, showServer).count { it }
+    val showPreview = showFont || showSize || fontOptions.isNotEmpty() || fontChoices.isNotEmpty()
+    val count = entries.size + visible.size + fontOptions.size + fontChoices.size +
+        listOf(showFont, showSize, showThemes, showServer).count { it }
     var draft by remember { mutableStateOf(original) }
     val sizeInput = rememberTextFieldState(original.size.toString())
     val size = sizeInput.text.toString().toIntOrNull()
@@ -476,7 +481,7 @@ internal fun SettingsWindow(ws: Workspace) {
                             if (count == 0) {
                                 Label("没有匹配的设置，请尝试其他关键词。", color = Muted)
                             }
-                            if (filtering && (showFont || showSize)) Section(SettingsPage.Font.title)
+                            if (filtering && showPreview) Section(uiText(SettingsPage.Font.title))
                             if (showFont) {
                                 SettingRow("搜索系统字体", "") {
                                     Field(search, SettingFieldSize)
@@ -508,9 +513,17 @@ internal fun SettingsWindow(ws: Workspace) {
                                     }
                                 }
                             }
-                            if (showFont || showSize) {
+                            for (choice in fontChoices) key(choice.id) {
+                                SettingRow(uiText(choice.title), choice.hint) {
+                                    SettingDropdown(choice.read(draft), choice.values) { draft = draft.change(choice.id, it) }
+                                }
+                            }
+                            for (option in fontOptions) key(option) {
+                                Check(uiText(option.name), option.description, option.read(draft)) { draft = option.update(draft, it) }
+                            }
+                            if (showPreview) {
                                 Label("预览", Modifier.padding(start = 6.dp), color = Muted)
-                                FontPreview(draft.font, preview, draft.wrap, Modifier.fillMaxWidth().height(110.dp))
+                                FontPreview(draft.copy(size = preview), Modifier.fillMaxWidth().height(110.dp))
                             }
                             if (showThemes) {
                                 Row(Modifier.align(Alignment.End).padding(end = 6.dp)) {
@@ -586,11 +599,11 @@ internal fun SettingsWindow(ws: Workspace) {
 }
 
 @Composable
-private fun FontPreview(font: String, sizeSp: Int, wrap: Boolean, modifier: Modifier) {
+private fun FontPreview(settings: EditorSettings, modifier: Modifier) {
     Canvas(modifier.controlSurface(Surface, outline = Line).padding(9.dp).clipToBounds()) {
-        val text = "示例文本   AaBb   0123456789\nThe quick brown fox jumps over the lazy dog."
-        TextLayout(font, sizeSp.sp.toPx()).use { layout ->
-            val paragraph = layout.paragraph(text, if (wrap) size.width else 100000f)
+        val text = "->  =>  ===  !=  <=  >=\n示例文本   AaBb   0123456789\nThe quick brown fox jumps over the lazy dog."
+        TextLayout(settings.font, settings.size.sp.toPx(), settings, InkColor.toArgb()).use { layout ->
+            val paragraph = layout.paragraph(text, if (settings.wrap) size.width else 100000f)
             try { drawIntoCanvas { paragraph.paint(it.skiaCanvas, 0f, 0f) } }
             finally { paragraph.close() }
         }
