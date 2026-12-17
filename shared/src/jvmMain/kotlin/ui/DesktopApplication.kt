@@ -19,7 +19,8 @@ import com.helloluckyhuang.mytextediter.settings.Appearance
 import com.helloluckyhuang.mytextediter.ui.components.AppIcon
 import com.helloluckyhuang.mytextediter.ui.components.LocalUiStyle
 import com.helloluckyhuang.mytextediter.ui.components.Palette
-import com.helloluckyhuang.mytextediter.ui.settings.themeDefaults
+import com.helloluckyhuang.mytextediter.ui.settings.editorColors
+import com.helloluckyhuang.mytextediter.ui.settings.useDarkTheme
 import com.helloluckyhuang.mytextediter.workspace.restoreSession
 import com.helloluckyhuang.mytextediter.workspace.Workspace
 import java.nio.file.Path
@@ -39,16 +40,8 @@ fun launchEditor(args: Array<String>) {
     Library.staticLoad()
     application {
         val prefs = Appearance.current
-        val dark = when (prefs.mode) {
-            "深色" -> true
-            "浅色" -> false
-            else -> androidx.compose.foundation.isSystemInDarkTheme()
-        }
-        val colors = remember(prefs, dark) {
-            val id = if (dark) "theme.dark.${prefs.dark}" else "theme.light.${prefs.light}"
-            val values = prefs.extra[id]?.split(",")?.takeIf { it.size == themeDefaults(dark).size && it.all { hex -> hex.matches(Regex("#[0-9A-Fa-f]{6}")) } }
-            (values ?: themeDefaults(dark)).map { 0xFF000000.toInt() or it.drop(1).toInt(16) }
-        }
+        val dark = prefs.useDarkTheme()
+        val colors = prefs.editorColors(dark)
         SideEffect { Palette.dark = dark; Palette.editor = colors }
         val projects = remember { mutableStateMapOf<Workspace, () -> Unit>() }
         val windows = remember { mutableStateListOf(EditorWindowState(read.join(), trace, startup = true)) }

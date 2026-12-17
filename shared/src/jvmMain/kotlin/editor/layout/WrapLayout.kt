@@ -49,7 +49,9 @@ internal class TextLayout(font: String, size: Float, settings: EditorSettings = 
     fun paragraph(value: String, width: Float): Paragraph {
         val builder = ParagraphBuilder(style, fonts)
         try {
+            builder.pushStyle(text)
             builder.addText(value)
+            builder.popStyle()
             return builder.build().also { it.layout(width) }
         } finally { builder.close() }
     }

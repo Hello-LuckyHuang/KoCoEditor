@@ -16,6 +16,25 @@ import java.nio.file.Path
 
 internal data class ThemeDraft(val name: String, val dark: Boolean, val colors: List<String>)
 
+@Composable
+internal fun EditorSettings.useDarkTheme() = when (mode) {
+    "深色" -> true
+    "浅色" -> false
+    else -> androidx.compose.foundation.isSystemInDarkTheme()
+}
+
+@Composable
+internal fun EditorSettings.editorColors(isDark: Boolean): List<Int> {
+    val id = if (isDark) "theme.dark.$dark" else "theme.light.$light"
+    val custom = extra[id]
+    return remember(isDark, custom) {
+        val defaults = themeDefaults(isDark)
+        val hex = Regex("#[0-9A-Fa-f]{6}")
+        val values = custom?.split(",")?.takeIf { it.size == defaults.size && it.all(hex::matches) }
+        (values ?: defaults).map { 0xFF000000.toInt() or it.drop(1).toInt(16) }
+    }
+}
+
 // VS Code uses JSON with comments, trailing commas and #RRGGBBAA colors.
 private val jsonTokens = Regex(""""(?:\\.|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/""")
 private val trailingComma = Regex(""""(?:\\.|[^"\\])*"|,(?=\s*[}\]])""")

@@ -18,7 +18,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -503,6 +502,10 @@ internal fun SettingsWindow(ws: Workspace) {
                                     VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
                                 }
                             }
+                            if (showPreview) {
+                                Label("预览", Modifier.padding(start = 6.dp), color = Muted)
+                                FontPreview(draft.copy(size = preview), Modifier.fillMaxWidth().height(110.dp))
+                            }
                             if (showSize) {
                                 SettingRow(uiText("字号"), "${draft.font}  ·  $MIN_SIZE – $MAX_SIZE") {
                                     Row(Modifier.width(SettingWidth), verticalAlignment = Alignment.CenterVertically,
@@ -520,10 +523,6 @@ internal fun SettingsWindow(ws: Workspace) {
                             }
                             for (option in fontOptions) key(option) {
                                 Check(uiText(option.name), option.description, option.read(draft)) { draft = option.update(draft, it) }
-                            }
-                            if (showPreview) {
-                                Label("预览", Modifier.padding(start = 6.dp), color = Muted)
-                                FontPreview(draft.copy(size = preview), Modifier.fillMaxWidth().height(110.dp))
                             }
                             if (showThemes) {
                                 Row(Modifier.align(Alignment.End).padding(end = 6.dp)) {
@@ -600,9 +599,10 @@ internal fun SettingsWindow(ws: Workspace) {
 
 @Composable
 private fun FontPreview(settings: EditorSettings, modifier: Modifier) {
-    Canvas(modifier.controlSurface(Surface, outline = Line).padding(9.dp).clipToBounds()) {
+    val colors = settings.editorColors(settings.useDarkTheme())
+    Canvas(modifier.controlSurface(Color(colors[0]), outline = Line).padding(9.dp).clipToBounds()) {
         val text = "->  =>  ===  !=  <=  >=\n示例文本   AaBb   0123456789\nThe quick brown fox jumps over the lazy dog."
-        TextLayout(settings.font, settings.size.sp.toPx(), settings, InkColor.toArgb()).use { layout ->
+        TextLayout(settings.font, settings.size.sp.toPx(), settings, colors[1]).use { layout ->
             val paragraph = layout.paragraph(text, if (settings.wrap) size.width else 100000f)
             try { drawIntoCanvas { paragraph.paint(it.skiaCanvas, 0f, 0f) } }
             finally { paragraph.close() }
