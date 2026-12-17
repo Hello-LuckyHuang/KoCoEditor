@@ -61,7 +61,6 @@ private fun StartAction(icon: String, title: String, shortcut: String, run: () -
 @Composable
 internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
     val list = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val active = group.selected
     val tabs = group.tabs
     val focused = ws.groups.current === group
@@ -76,7 +75,7 @@ internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
         if (i >= 0 && info.visibleItemsInfo.none { it.index == i && it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset })
             list.scrollToItem(i)
     }
-    Row(Modifier.fillMaxWidth().height(36.dp).background(tone(Color(0xFFF7F8FA), 0xFF25282D)).drawWithContent {
+    Row(Modifier.fillMaxWidth().tabStripSurface().drawWithContent {
         drawContent()
         trace?.painted(true)
     }, verticalAlignment = Alignment.CenterVertically) {
@@ -85,20 +84,7 @@ internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
             if (prefs.doubleNew) detectTapGestures(onDoubleTap = { at ->
                 if (list.layoutInfo.visibleItemsInfo.none { at.x >= it.offset && at.x < it.offset + it.size }) newTab()
             })
-        }.pointerInput(list) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    if (event.type != PointerEventType.Scroll) continue
-                    val c = event.changes.firstOrNull() ?: continue
-                    if (c.scrollDelta.y != 0f && list.layoutInfo.totalItemsCount > 1) {
-                        val delta = c.scrollDelta.y * 72.dp.toPx()
-                        scope.launch { list.scrollBy(delta) }
-                        c.consume()
-                    }
-                }
-            }
-        }, state = list) {
+        }.tabWheel(list), state = list) {
             items(tabs, key = { it }) { tab ->
                 val selected = active === tab
                 fun close() = ws.closeViews(group, listOf(tab))
@@ -116,46 +102,18 @@ internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
                         "  " + (depth?.let { parent.subpath(parent.nameCount - it, parent.nameCount) } ?: parent)
                     }
                 } else ""
-                Box(Modifier.animateItem(fadeInSpec = tween(Appearance.duration(135)), placementSpec = tween(Appearance.duration(165)), fadeOutSpec = tween(Appearance.duration(115)))) {
-                    Box(Modifier
-                        .fillMaxHeight().widthIn(min = 106.dp, max = if (prefs.fullNames) 2400.dp else 234.dp)
-                        .padding(horizontal = 2.dp, vertical = 3.dp)
-                        .choiceSurface(interaction, selected, Surface)
-                        .drawWithContent {
-                            drawContent()
-                            if (selected) {
-                                val inset = 7.dp.toPx()
-                                drawRoundRect(if (focused) Accent else Muted, Offset(inset, size.height - 2.dp.toPx()),
-                                    Size(size.width - 2 * inset, 2.dp.toPx()), CornerRadius(1.dp.toPx()))
-                            }
-                        }.pointerInput(tab) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    if (event.type == PointerEventType.Press) when {
-                                        event.buttons.isTertiaryPressed -> close()
-                                        event.buttons.isSecondaryPressed -> menu = tab
-                                    }
-                                }
-                            }
-                        }.dragTab(group, tab).combinedClickable(interactionSource = interaction, indication = null,
-                            onClick = { ws.focusGroup(group, tab) }, onDoubleClick = {
-                                if (prefs.doubleClose) close()
-                                else { ws.focusGroup(group, tab); tab.preview = false; tab.pinned = true }
-                            })
-                        .padding(start = 10.dp, end = 5.dp),
-                        contentAlignment = Alignment.CenterStart) {
-                        Row(Modifier.padding(end = 26.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FileIcon(path)
-                            if (tab.pinned) Icon("pin", Accent, Modifier.size(13.dp))
-                            Label((if (tab.preview) "◦ " else "") + name + suffix, color = if (selected) InkColor else Muted, bold = selected)
-                        }
-                        Box(Modifier.align(Alignment.CenterEnd).size(20.dp)) {
-                            if (tab.dirty && !hover) {
-                                Icon("circle", Accent, Modifier.size(20.dp).clip(CompactShape).clickable { close() }.padding(5.dp))
-                            } else IconButton("x", "关闭标签", compact = true, onClick = ::close)
-                        }
+                Box(tabAnimation()) {
+                    WorkspaceTab(tab, selected, focused, interaction,
+                        maxWidth = if (prefs.fullNames) 2400.dp else 234.dp,
+                        drag = Modifier.dragTab(group, tab), dirty = tab.dirty && !hover,
+                        onSelect = { ws.focusGroup(group, tab) }, onClose = ::close,
+                        onMenu = { menu = tab }, onDoubleClick = {
+                            if (prefs.doubleClose) close()
+                            else { ws.focusGroup(group, tab); tab.preview = false; tab.pinned = true }
+                        }) {
+                        FileIcon(path)
+                        if (tab.pinned) Icon("pin", Accent, Modifier.size(13.dp))
+                        Label((if (tab.preview) "◦ " else "") + name + suffix, color = if (selected) InkColor else Muted, bold = selected)
                     }
                     if (menu === tab && tab in tabs) {
                         val offset = with(LocalDensity.current) { 35.dp.roundToPx() }
@@ -171,3 +129,74 @@ internal fun TabStrip(ws: Workspace, group: EditorGroup, trace: StartupTrace?) {
         Spacer(Modifier.width(5.dp))
     }
 }
+
+internal fun Modifier.tabStripSurface() = height(36.dp).background(tone(Color(0xFFF7F8FA), 0xFF25282D))
+
+@Composable
+internal fun Modifier.tabWheel(list: LazyListState): Modifier {
+    val scope = rememberCoroutineScope()
+    return this.pointerInput(list) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent()
+                if (event.type != PointerEventType.Scroll) continue
+                val c = event.changes.firstOrNull() ?: continue
+                if (c.scrollDelta.y != 0f && list.layoutInfo.totalItemsCount > 1) {
+                    val delta = c.scrollDelta.y * 72.dp.toPx()
+                    scope.launch { list.scrollBy(delta) }
+                    c.consume()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun WorkspaceTab(
+    identity: Any, selected: Boolean, focused: Boolean, interaction: MutableInteractionSource,
+    maxWidth: Dp = 234.dp, drag: Modifier = Modifier, dirty: Boolean = false,
+    closeLabel: String = "关闭标签", onSelect: () -> Unit, onClose: () -> Unit,
+    onMenu: (() -> Unit)? = null, onDoubleClick: (() -> Unit)? = null,
+    content: @Composable RowScope.() -> Unit
+) {
+    Box(Modifier
+        .fillMaxHeight().widthIn(min = 106.dp, max = maxWidth)
+        .padding(horizontal = 2.dp, vertical = 3.dp)
+        .choiceSurface(interaction, selected, Surface)
+        .drawWithContent {
+            drawContent()
+            if (selected) {
+                val inset = 7.dp.toPx()
+                drawRoundRect(if (focused) Accent else Muted, Offset(inset, size.height - 2.dp.toPx()),
+                    Size(size.width - 2 * inset, 2.dp.toPx()), CornerRadius(1.dp.toPx()))
+            }
+        }.pointerInput(identity) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    if (event.type == PointerEventType.Press) when {
+                        event.buttons.isTertiaryPressed -> onClose()
+                        event.buttons.isSecondaryPressed -> onMenu?.invoke()
+                    }
+                }
+            }
+        }.then(drag).combinedClickable(interactionSource = interaction, indication = null,
+            onClick = onSelect, onDoubleClick = onDoubleClick)
+        .padding(start = 10.dp, end = 5.dp),
+        contentAlignment = Alignment.CenterStart) {
+        Row(Modifier.padding(end = 26.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            content()
+        }
+        Box(Modifier.align(Alignment.CenterEnd).size(20.dp)) {
+            if (dirty) {
+                Icon("circle", Accent, Modifier.size(20.dp).clip(CompactShape).clickable { onClose() }.padding(5.dp))
+            } else IconButton("x", closeLabel, compact = true, onClick = onClose)
+        }
+    }
+}
+
+internal fun LazyItemScope.tabAnimation() = Modifier.animateItem(
+    fadeInSpec = tween(Appearance.duration(135)), placementSpec = tween(Appearance.duration(165)),
+    fadeOutSpec = tween(Appearance.duration(115))
+)
