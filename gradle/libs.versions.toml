@@ -5,6 +5,7 @@ kotlin = "2.5.0"
 kotlinx-coroutines = "1.11.0"
 
 [libraries]
+miuix-window = { module = "top.yukonga.miuix.kmp:miuix-window", version = "0.9.5-rc06" }
 flatlaf = { module = "com.formdev:flatlaf", version = "3.8" }
 lsp4j = { module = "org.eclipse.lsp4j:org.eclipse.lsp4j", version = "0.24.0" }
 androidx-lifecycle-viewmodelCompose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "androidx-lifecycle" }

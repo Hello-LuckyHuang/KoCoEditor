@@ -3,11 +3,10 @@ package com.helloluckyhuang.mytextediter.ui
 import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.*
@@ -25,10 +24,12 @@ import com.helloluckyhuang.mytextediter.workspace.restoreSession
 import com.helloluckyhuang.mytextediter.workspace.Workspace
 import java.nio.file.Path
 import org.jetbrains.skia.impl.Library
+import top.yukonga.miuix.kmp.window.MiuixWindow
+import top.yukonga.miuix.kmp.window.MiuixWindowProperties
 
 private class EditorWindowState(val initial: Loaded, val trace: StartupTrace? = null, val startup: Boolean = false, val folder: Path? = null)
 
-@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun launchEditor(args: Array<String>) {
     val trace = StartupTrace.fromEnvironment()
     val read = java.util.concurrent.CompletableFuture.supplyAsync {
@@ -43,6 +44,16 @@ fun launchEditor(args: Array<String>) {
         val dark = prefs.useDarkTheme()
         val colors = prefs.editorColors(dark)
         SideEffect { Palette.dark = dark; Palette.editor = colors }
+        // Apply zoom to the whole frame so native hit testing and caption insets
+        // use the same density as the editor and the menu popups.
+        val scale = (prefs.zoom.removeSuffix("%").toIntOrNull() ?: 100).coerceIn(75, 200) / 100f
+        val frame = MiuixWindowProperties.default(
+            minSize = DpSize(480.dp, 320.dp),
+            captionBarHeight = 36.dp,
+            captionButtonIsDarkTheme = dark,
+            backgroundIsDarkTheme = dark,
+            extraDisplayScale = scale
+        )
         val projects = remember { mutableStateMapOf<Workspace, () -> Unit>() }
         val windows = remember { mutableStateListOf(EditorWindowState(read.join(), trace, startup = true)) }
         if (windows.isEmpty()) exitApplication()
@@ -69,7 +80,8 @@ fun launchEditor(args: Array<String>) {
             }
             val bindings = remember(workspace) { ShortcutBindings() }
             val shift = remember(workspace) { DoubleShift() }
-            Window(
+            MiuixWindow(
+                properties = frame,
                 onCloseRequest = workspace::closeWindow,
                 onPreviewKeyEvent = { bindings.handle(it, workspace) || shift.handle(it, workspace) },
                 state = windowState,
@@ -88,15 +100,12 @@ fun launchEditor(args: Array<String>) {
                     }
                 }
                 val scrollbars = LocalScrollbarStyle.current
-                val density = LocalDensity.current
-                val scale = (prefs.zoom.removeSuffix("%").toIntOrNull() ?: 100).coerceIn(75, 200) / 100f
                 val style = remember(prefs.uiFont, prefs.uiSize, prefs.uiWeight) {
                     TextStyle(fontFamily = prefs.uiFont.takeUnless { it == "系统字体" }?.let { FontFamily(it) },
                         fontSize = (prefs.uiSize.toIntOrNull() ?: 13).coerceIn(10, 20).sp,
                         fontWeight = FontWeight((prefs.uiWeight.toIntOrNull() ?: 400).coerceIn(100, 900)))
                 }
-                CompositionLocalProvider(LocalDensity provides Density(density.density * scale, density.fontScale),
-                    LocalUiStyle provides style, LocalProjectWindows provides projects, LocalScrollbarStyle provides remember(scrollbars) { scrollbars.copy(shape = CircleShape) }) {
+                CompositionLocalProvider(LocalUiStyle provides style, LocalProjectWindows provides projects, LocalScrollbarStyle provides remember(scrollbars) { scrollbars.copy(shape = CircleShape) }) {
                     EditorWindow(workspace, tab.trace)
                 }
                 if (tab.trace != null) LaunchedEffect(tab.trace) {

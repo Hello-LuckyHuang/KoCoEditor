@@ -16,6 +16,7 @@ kotlin {
             implementation(libs.kotlin.test)
         }
         jvmMain.dependencies {
+            implementation(libs.miuix.window)
             implementation(libs.flatlaf)
             implementation(libs.kotlinx.coroutinesCore)
             implementation(libs.lsp4j)

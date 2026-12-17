@@ -27,7 +27,7 @@ Windows x64 桌面文本编辑器。项目用 Kotlin、Compose Desktop 和 Skia�
 
 主窗口首帧直接绘制可编辑正文、行号和本地关键词高亮。正文绘制完成并进入下一帧后，才启动后台括号匹配与作用域分析，并启用折叠标记、缩进引导线和作用域吸顶。菜单命令和查找输入框按需创建，语言服务仍由用户触发。
 
-- `DesktopApplication.kt` 和 `EditorWindow.kt` 用 Compose Desktop 实现窗口、菜单、标签栏、查找、补全、状态栏。`Dialogs.kt` 和 `SettingsWindow.kt` 用 Compose 实现文件选择、覆盖确认和设置。Compose Desktop JVM 在底层使用 AWT 窗口和 Skiko 桥接，分隔条使用 Compose Desktop 的 `PointerIcon` 适配 `java.awt.Cursor` 提供的系统调整指针。控件均使用 Compose。
+- `DesktopApplication.kt` 和 `EditorCaptionBar.kt` 使用 [Miuix Window](https://compose-miuix-ui.github.io/miuix/guide/miuix-window) 实现主窗口和自定义标题栏。`EditorWindow.kt` 用 Compose Desktop 实现标签栏、查找、补全和状态栏。文件选择器使用 Swing 和 FlatLaf，确认对话框和设置使用 Compose。Compose Desktop JVM 在底层使用 AWT 窗口和 Skiko 桥接，分隔条使用 Compose Desktop 的 `PointerIcon` 适配 `java.awt.Cursor` 提供的系统调整指针。
 - `UnifiedTextBox.kt` 统一处理鼠标、键盘、输入法、滚轮和滚动条。光标处的 Compose `BasicTextField` 只保存输入法正在组合的内容。确认输入后写入唯一的文档模型。文件大小、行数和行长均不会切换编辑器。
 - `SkiaLines.kt` 在 Compose Canvas 中使用 Skia Paragraph 绘制当前视口的正文、高亮、选区、光标、诊断和行号。鼠标命中和光标定位复用相同的段落排版结果。缓存最多 512 个段落，默认使用 Skia 软件渲染。
 - `DocumentState.kt` 管理光标、选区、撤销、重做和视口。`TextFile.kt` 与 `Pieces.kt` 负责按需读取、编辑版本和流式保存。`LanguageSnapshot.kt` 在启用语言服务时转换文档字节偏移与 LSP 使用的 UTF-16 位置。
@@ -40,7 +40,7 @@ Windows x64 桌面文本编辑器。项目用 Kotlin、Compose Desktop 和 Skia�
 
 ### 标签和工作区
 
-无文件启动或关闭最后一个标签后显示空白工作区，提供新建、打开和恢复入口。按 Ctrl+N 才会创建未命名标签。从右键打开单个文件时默认收起侧栏。菜单栏最左侧按钮可切换项目侧栏。选择“工作区 → 打开文件夹”，导航到目录后点击“打开此文件夹”。每个窗口管理一个根目录。鼠标移到侧栏右边缘会变为左右调整指针，按住拖动可调整宽度。关闭文件夹保留标签。关闭带工作区的窗口时，保存最近一次根目录、侧栏宽度、展开目录、磁盘文件及光标位置到本地 `workspace.properties`，使用“工作区 → 恢复上次工作区”手动载入。未保存文本不写入会话。
+无文件启动或关闭最后一个标签后显示空白工作区，提供新建、打开和恢复入口。按 Ctrl+N 才会创建未命名标签。从右键打开单个文件时默认收起侧栏。标题栏左侧依次是侧栏开关、项目切换器和菜单。窗口较窄时，点击省略号展开主菜单。拖动文件名或旁边的空白区域可以移动窗口。选择“文件 → 打开文件夹”进入项目。每个窗口管理一个根目录。鼠标移到侧栏右边缘会变为左右调整指针，按住拖动可调整宽度。关闭文件夹保留标签。关闭带工作区的窗口时，保存最近一次根目录、侧栏宽度、展开目录、磁盘文件及光标位置到本地 `workspace.properties`，使用“工作区 → 恢复上次工作区”手动载入。未保存文本不写入会话。
 
 - 单击文件打开，双击固定。标签支持拖动排序、中键关闭、右键批量关闭和滚轮横向滚动。固定标签不参与批量关闭。Ctrl+Shift+T 从磁盘重新打开已关闭的文件。每个标签独立维护选区、滚动位置和编辑历史。
 - 项目树按需加载，按方向键导航，输入字符按前缀定位。Ctrl 或 Shift 多选，F2 重命名，F5 刷新，Delete 确认后移入 Windows 回收站。右键支持新建、复制路径、剪切、复制、粘贴、属性、终端和系统打开。文件剪贴板在当前项目树内有效。将项目拖到文件夹上可移动，按 Ctrl 松开可复制。文件名冲突不会覆盖。移动或重命名前请先保存相关标签，删除前请先关闭。

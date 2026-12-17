@@ -17,7 +17,6 @@ import java.awt.dnd.DnDConstants
 import java.awt.dnd.DropTargetDropEvent
 import java.io.File
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
@@ -99,34 +98,6 @@ internal fun CompletionPopup(client: CodeSupport, offset: IntOffset) {
                 ButtonText(item.label, active = i == client.choice) {
                     client.choice = i
                     client.accept()
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Menus(ws: Workspace, trace: StartupTrace?) {
-    val e = ws.active
-    var open by remember { mutableStateOf("") }
-    val offset = with(androidx.compose.ui.platform.LocalDensity.current) { 27.dp.roundToPx() }
-    Row(Modifier.fillMaxWidth().background(Chrome).padding(start = 6.dp, top = 3.dp)
-        .drawWithContent { drawContent(); if (e == null) trace?.painted(true) },
-        verticalAlignment = Alignment.CenterVertically) {
-        IconButton(if (ws.sidebar) "panel-left-close" else "panel-left-open",
-            if (ws.sidebar) "收起项目侧栏  Alt+1" else "打开项目侧栏  Alt+1", ws.sidebar) { ws.sidebar = !ws.sidebar }
-        ProjectSwitcher(ws, open == "项目", offset) { show ->
-            if (!show) { open = ""; ws.refocus() }
-            else if (!ws.blocked) open = "项目"
-        }
-        Box(Modifier.padding(horizontal = 5.dp).width(1.dp).height(15.dp).background(Line))
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-            for (menu in MainMenu.entries) Box {
-                ButtonText(uiText(menu.label), open == menu.label) { if (!ws.blocked) open = menu.label }
-                if (open == menu.label) {
-                    MainMenuPopup(offset, menuItems(ws, menu), switch = { step ->
-                        open = MainMenu.entries[(menu.ordinal + step).mod(MainMenu.entries.size)].label
-                    }) { open = ""; ws.refocus() }
                 }
             }
         }
@@ -227,7 +198,7 @@ internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) 
     val dockSearch = ws.panel != null && ws.panel != Panel.Quick &&
         (prefs.findPlace == "侧栏" || prefs.findPlace == "随键位方案" && prefs.keymap == "VS Code")
     Column(Modifier.fillMaxSize().externalFiles(ws).background(Chrome).onPreviewKeyEvent(ws::key).onKeyEvent { editor?.key(it, false) == true }) {
-        Menus(ws, trace)
+        EditorCaptionBar(ws, trace)
         Row(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp, start = 6.dp, end = 6.dp, bottom = 2.dp)) {
             if (dockSearch) ws.panel?.let { WorkspacePanel(ws, it, docked = true) }
             AnimatedVisibility(ws.sidebar && !dockSearch,
