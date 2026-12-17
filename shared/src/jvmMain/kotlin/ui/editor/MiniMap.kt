@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui.editor
+package com.helloluckyhuang.kocoeditor.ui.editor
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -14,12 +14,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.*
-import com.helloluckyhuang.mytextediter.editor.DocumentState
-import com.helloluckyhuang.mytextediter.editor.Mark
-import com.helloluckyhuang.mytextediter.language.Syntax
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.text.*
-import com.helloluckyhuang.mytextediter.ui.components.*
+import com.helloluckyhuang.kocoeditor.editor.DocumentState
+import com.helloluckyhuang.kocoeditor.editor.Mark
+import com.helloluckyhuang.kocoeditor.language.Syntax
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.text.*
+import com.helloluckyhuang.kocoeditor.ui.components.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.conflate
 import org.jetbrains.skia.Image

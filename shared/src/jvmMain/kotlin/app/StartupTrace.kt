@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.app
+package com.helloluckyhuang.kocoeditor.app
 
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.CompletableDeferred

@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
@@ -21,11 +21,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import com.helloluckyhuang.mytextediter.app.Prompt
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.ui.components.*
-import com.helloluckyhuang.mytextediter.workspace.ProjectHistory
-import com.helloluckyhuang.mytextediter.workspace.Workspace
+import com.helloluckyhuang.kocoeditor.app.Prompt
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.ui.components.*
+import com.helloluckyhuang.kocoeditor.workspace.ProjectHistory
+import com.helloluckyhuang.kocoeditor.workspace.Workspace
 import java.nio.file.Path
 import kotlin.random.Random
 import kotlinx.coroutines.*

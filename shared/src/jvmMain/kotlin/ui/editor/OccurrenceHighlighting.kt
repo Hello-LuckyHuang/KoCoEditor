@@ -1,16 +1,16 @@
-package com.helloluckyhuang.mytextediter.ui.editor
+package com.helloluckyhuang.kocoeditor.ui.editor
 
 import androidx.compose.runtime.*
-import com.helloluckyhuang.mytextediter.app.CodeSupport
-import com.helloluckyhuang.mytextediter.editor.DocumentState
-import com.helloluckyhuang.mytextediter.editor.analysis.SymbolRange
-import com.helloluckyhuang.mytextediter.editor.analysis.Occurrences
-import com.helloluckyhuang.mytextediter.editor.analysis.localMatches
-import com.helloluckyhuang.mytextediter.editor.analysis.semanticMatches
-import com.helloluckyhuang.mytextediter.editor.analysis.wordAt
-import com.helloluckyhuang.mytextediter.settings.EditorSettings
-import com.helloluckyhuang.mytextediter.text.Page
-import com.helloluckyhuang.mytextediter.text.editorPage
+import com.helloluckyhuang.kocoeditor.app.CodeSupport
+import com.helloluckyhuang.kocoeditor.editor.DocumentState
+import com.helloluckyhuang.kocoeditor.editor.analysis.SymbolRange
+import com.helloluckyhuang.kocoeditor.editor.analysis.Occurrences
+import com.helloluckyhuang.kocoeditor.editor.analysis.localMatches
+import com.helloluckyhuang.kocoeditor.editor.analysis.semanticMatches
+import com.helloluckyhuang.kocoeditor.editor.analysis.wordAt
+import com.helloluckyhuang.kocoeditor.settings.EditorSettings
+import com.helloluckyhuang.kocoeditor.text.Page
+import com.helloluckyhuang.kocoeditor.text.editorPage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 

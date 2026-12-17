@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.unit.dp

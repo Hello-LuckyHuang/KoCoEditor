@@ -1,8 +1,8 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.ui.input.key.*
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.workspace.Workspace
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.workspace.Workspace
 
 internal class ShortcutBindings {
     private var first = ""

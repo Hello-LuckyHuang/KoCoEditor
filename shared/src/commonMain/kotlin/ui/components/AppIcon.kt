@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui.components
+package com.helloluckyhuang.kocoeditor.ui.components
 
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.Color

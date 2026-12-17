@@ -1,10 +1,10 @@
-package com.helloluckyhuang.mytextediter.editor
+package com.helloluckyhuang.kocoeditor.editor
 
-import com.helloluckyhuang.mytextediter.editor.analysis.*
-import com.helloluckyhuang.mytextediter.text.*
+import com.helloluckyhuang.kocoeditor.editor.analysis.*
+import com.helloluckyhuang.kocoeditor.text.*
 import kotlin.test.*
 import java.nio.file.Files
-import com.helloluckyhuang.mytextediter.language.lsp.LanguageSnapshot
+import com.helloluckyhuang.kocoeditor.language.lsp.LanguageSnapshot
 import org.eclipse.lsp4j.FoldingRange
 import kotlinx.coroutines.*
 

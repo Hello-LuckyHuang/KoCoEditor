@@ -1,7 +1,7 @@
-package com.helloluckyhuang.mytextediter.editor.analysis
+package com.helloluckyhuang.kocoeditor.editor.analysis
 
-import com.helloluckyhuang.mytextediter.editor.TextEdit
-import com.helloluckyhuang.mytextediter.text.Page
+import com.helloluckyhuang.kocoeditor.editor.TextEdit
+import com.helloluckyhuang.kocoeditor.text.Page
 
 // Indexed by actual delimiter offsets, independent of foldable line ranges.
 // Parent links let a viewport start inside a scope without scanning from line 1.

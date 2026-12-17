@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.text
+package com.helloluckyhuang.kocoeditor.text
 
 import java.io.InputStream
 import java.io.InputStreamReader

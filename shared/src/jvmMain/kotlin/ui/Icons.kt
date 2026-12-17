@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
@@ -12,7 +12,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import com.helloluckyhuang.mytextediter.ui.components.*
+import com.helloluckyhuang.kocoeditor.ui.components.*
 import java.nio.file.Path
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.svg.SVGDOM

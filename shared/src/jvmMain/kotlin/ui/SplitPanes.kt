@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
@@ -14,10 +14,10 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import com.helloluckyhuang.mytextediter.app.StartupTrace
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.ui.components.*
-import com.helloluckyhuang.mytextediter.workspace.*
+import com.helloluckyhuang.kocoeditor.app.StartupTrace
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.ui.components.*
+import com.helloluckyhuang.kocoeditor.workspace.*
 import java.awt.Cursor
 
 @Composable
@@ -67,7 +67,7 @@ internal fun EditorPanes(ws: Workspace, node: Pane, trace: StartupTrace?) {
             { EditorPanes(ws, node.first, trace) }, { EditorPanes(ws, node.second, trace) })
         is EditorGroup -> key(node) {
             val editor = node.selected
-            val session = node.active as? com.helloluckyhuang.mytextediter.terminal.TerminalSession
+            val session = node.active as? com.helloluckyhuang.kocoeditor.terminal.TerminalSession
             Column(Modifier.fillMaxSize().onGloballyPositioned { node.bounds = it.boundsInRoot() }
                 .clip(Island).background(Surface)) {
                 AnimatedVisibility(node.active != null,

@@ -1,10 +1,10 @@
-# MyTextEditer
+# KoCoEditor
 
-Windows x64 桌面文本编辑器。项目用 Kotlin、Compose Desktop 和 Skia，Windows Shell 直接启动 MyTextEditer.exe。每次从右键打开都会创建独立 JVM 和编辑窗口，关闭最后一个窗口即退出该进程。没有托盘、登录启动、进程复用、预览窗口或后台服务。新建文档、普通文本、日志和超长行文件都由同一个 `UnifiedTextBox` 编辑。单击正文放置光标，拖选后直接输入即可替换。可在文档任意多处修改，按 Ctrl+S 一次保存。
+Windows x64 桌面文本编辑器。项目用 Kotlin、Compose Desktop 和 Skia，Windows Shell 直接启动 KoCoEditor.exe。每次从右键打开都会创建独立 JVM 和编辑窗口，关闭最后一个窗口即退出该进程。没有托盘、登录启动、进程复用、预览窗口或后台服务。新建文档、普通文本、日志和超长行文件都由同一个 `UnifiedTextBox` 编辑。单击正文放置光标，拖选后直接输入即可替换。可在文档任意多处修改，按 Ctrl+S 一次保存。
 
 ## 项目结构
 
-项目只构建 Windows 桌面应用。[Kotlin Multiplatform 项目结构指南](https://kotlinlang.org/docs/multiplatform/multiplatform-project-recommended-structure.html)建议独立放置应用入口。本项目使用 `desktopApp → shared` 单向模块依赖。按 [Kotlin 目录约定](https://kotlinlang.org/docs/coding-conventions.html#directory-structure)，物理目录省略公共包前缀 `com.helloluckyhuang.mytextediter`，源码中的包名保留完整前缀。
+项目只构建 Windows 桌面应用。[Kotlin Multiplatform 项目结构指南](https://kotlinlang.org/docs/multiplatform/multiplatform-project-recommended-structure.html)建议独立放置应用入口。本项目使用 `desktopApp → shared` 单向模块依赖。按 [Kotlin 目录约定](https://kotlinlang.org/docs/coding-conventions.html#directory-structure)，物理目录省略公共包前缀 `com.helloluckyhuang.kocoeditor`，源码中的包名保留完整前缀。
 
 | 模块与源集 | 职责 |
 | --- | --- |
@@ -67,7 +67,7 @@ Ctrl+P 按相对路径进行模糊匹配。Ctrl+Shift+F 和 Ctrl+Shift+H 在磁�
 
 ### 常用操作
 
-右键单个文件，选择 **用 MyTextEditer 打开**。Windows 11 上如果一级菜单中没有该命令，打开“显示更多选项”。注册仅写入当前用户的 `HKCU\Software\Classes\*\shell\MyTextEditer`，不改变默认打开方式。
+右键单个文件，选择 **用 KoCoEditor 打开**。Windows 11 上如果一级菜单中没有该命令，打开“显示更多选项”。注册仅写入当前用户的 `HKCU\Software\Classes\*\shell\KoCoEditor`，不改变默认打开方式。
 
 | 操作 | 快捷键或鼠标 |
 | --- | --- |
@@ -130,7 +130,7 @@ Home 在首个非空白字符与行首之间切换。Tab 对齐到下一个四�
 - **编辑与显示** 管理括号和引号自动配对、自动换行及不可见字符。
 - **代码辅助** 管理作用域吸顶、缩进引导线、彩虹括号及匹配高亮。
 
-“恢复全部默认值”作用于所有分类，点击“确定”后生效。默认使用 Consolas、字号 16，自动换行关闭。点击“确定”后设置写入 `%LOCALAPPDATA%\MyTextEditer\settings.properties`，同一进程的窗口共享设置。已单独启动的其他进程在下次启动时读取新设置。按 Esc 或点击“取消”放弃修改。
+“恢复全部默认值”作用于所有分类，点击“确定”后生效。默认使用 Consolas、字号 16，自动换行关闭。点击“确定”后设置写入 `%LOCALAPPDATA%\KoCoEditor\settings.properties`，同一进程的窗口共享设置。已单独启动的其他进程在下次启动时读取新设置。按 Esc 或点击“取消”放弃修改。
 
 启用自动换行后，`WrapLayout.kt` 使用 Skia 按可用宽度在后台排版当前读取范围，窗口宽度或字体变化时重新排版。续段沿用原行号，左栏用 ↳ 标记。关闭自动换行后可横向滚动。为限制内存占用，超出单次排版范围的超长行仍会分段显示。切换设置不会修改文本或加入撤销历史。
 
@@ -173,7 +173,7 @@ Ctrl+H 打开替换栏，点 `.*` 开启 JVM 正则表达式，`Aa` 控制大小
 打开已保存的代码文件后，按 Ctrl+J 或选择“代码 → 启动或重启语言服务”。服务按需启动，通过标准输入输出连接本机程序。启动后可以看到诊断下划线，按 F8 定位并阅读提示。补全列表使用上下键选择、回车确认、Esc 取消。Ctrl+Space 被输入法占用时可使用 Ctrl+J。
 
 - 语言服务器由用户安装。程序会从 PATH 查找 Python 的 pylsp 或 Pyright、C/C++ 的 clangd、Go 的 gopls、Rust 的 rust-analyzer、Kotlin 的 kotlin-lsp.exe 或 kotlin-language-server.exe，以及 npm 全局安装的 typescript-language-server 等。各项功能取决于服务器支持情况。没有对应服务时仍可使用编辑和本地高亮。
-- 通过“代码 → 语言服务器配置”编辑 `%LOCALAPPDATA%\MyTextEditer\lsp.json`。键为语言 ID，值为程序绝对路径和参数组成的 JSON 字符串数组。空数组禁用该语言。下面是配置格式示例，路径需与本机一致。
+- 通过“代码 → 语言服务器配置”编辑 `%LOCALAPPDATA%\KoCoEditor\lsp.json`。键为语言 ID，值为程序绝对路径和参数组成的 JSON 字符串数组。空数组禁用该语言。下面是配置格式示例，路径需与本机一致。
 
 ```json
 {
@@ -196,9 +196,10 @@ Ctrl+H 打开替换栏，点 `.*` 开启 JVM 正则表达式，`Aa` 控制大小
 .\windows\install.ps1
 ```
 
+- 首次安装 KoCoEditor 时，安装脚本会从旧版 MyTextEditer 复制设置、工作区、最近记录、草稿、终端输出及语言服务器配置，不覆盖已有文件。旧版数据保留在原位置。
 - 开发运行使用 `.\gradlew.bat :desktopApp:run`。测试冷启动请用安装包，Gradle 和调试运行的耗时不同。
 - 安装脚本先执行 Compose 的 `createDistributable`，再运行 `windows/package.ps1` 合并依赖，保留服务发现配置，使用 jlink 和 jpackage 生成带 JDK 25 运行时的应用目录。打包时用自动生成的样本启动一次真实窗口来生成 AOT 缓存，训练进程自动退出。缓存只包含 JVM 启动所需的数据，正式运行不依赖先前的进程。更新依赖、运行时或程序后应重新打包。
-- `windows/install.ps1 -NoBuild` 复用 `desktopApp/build/windows/current.txt` 指向的已打包版本。程序复制到 `%LOCALAPPDATA%\MyTextEditer\app-时间戳\`。注册表命令直接指向该目录的 `MyTextEditer.exe`，安装脚本也会移除旧版本设置的登录启动项。
+- `windows/install.ps1 -NoBuild` 复用 `desktopApp/build/windows/current.txt` 指向的已打包版本。程序复制到 `%LOCALAPPDATA%\KoCoEditor\app-时间戳\`。注册表命令直接指向该目录的 `KoCoEditor.exe`，安装脚本也会移除旧版本设置的登录启动项。
 - `windows/uninstall.ps1` 移除右键命令。关闭窗口后可删除不需要的 app-* 版本目录。
 
 ## 文档行为和限制
@@ -217,7 +218,7 @@ Ctrl+H 打开替换栏，点 `.*` 开启 JVM 正则表达式，`Aa` 控制大小
 .\windows\measure-cold.ps1 -File 'D:\logs\test.log' -Count 5
 ```
 
-计时从调用 Windows Shell 的 MyTextEditer 命令前开始，含进程创建和 JVM 初始化。MainMs 为进入应用入口的时间，DocumentMs 为正文组件首次绘制的时间，ToolbarMs 沿用旧字段名，现在记录标签栏首次绘制的时间。ReadyMs 在两者绘制完成后再等到下一个 Compose 帧时钟回调。单位均为毫秒。测量不含打开右键菜单的时间和显示器合成延迟。每次都创建新进程，保留 Windows 文件系统缓存，不模拟刚开机的磁盘状态。
+计时从调用 Windows Shell 的 KoCoEditor 命令前开始，含进程创建和 JVM 初始化。MainMs 为进入应用入口的时间，DocumentMs 为正文组件首次绘制的时间，ToolbarMs 沿用旧字段名，现在记录标签栏首次绘制的时间。ReadyMs 在两者绘制完成后再等到下一个 Compose 帧时钟回调。单位均为毫秒。测量不含打开右键菜单的时间和显示器合成延迟。每次都创建新进程，保留 Windows 文件系统缓存，不模拟刚开机的磁盘状态。
 
 2026-12-16 本机 Windows x64 使用同一份 1 GiB 中英文日志，每行 128 字节，启用日志高亮，未启动 LSP。保留 Skia 软件渲染，在应用启动参数中加入 `-Dsun.java2d.d3d=false`，避免窗口宿主额外初始化 Java2D 的 Direct3D 设备。该参数仅作用于编辑器进程。两版各通过 Shell 命令启动 5 次。
 

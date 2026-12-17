@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.language
+package com.helloluckyhuang.kocoeditor.language
 
 // '<' and '>' also denote operators. Keep the typing rules for ordinary
 // brackets separate from this conservative, language-specific recognition.

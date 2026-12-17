@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui.explorer
+package com.helloluckyhuang.kocoeditor.ui.explorer
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -20,11 +20,11 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.*
-import com.helloluckyhuang.mytextediter.app.*
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.ui.*
-import com.helloluckyhuang.mytextediter.ui.components.*
-import com.helloluckyhuang.mytextediter.workspace.*
+import com.helloluckyhuang.kocoeditor.app.*
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.ui.*
+import com.helloluckyhuang.kocoeditor.ui.components.*
+import com.helloluckyhuang.kocoeditor.workspace.*
 import java.nio.file.Path
 import kotlin.io.path.name
 import kotlinx.coroutines.*

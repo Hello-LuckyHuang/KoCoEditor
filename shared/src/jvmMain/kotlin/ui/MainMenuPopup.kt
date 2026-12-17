@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
@@ -11,7 +11,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
-import com.helloluckyhuang.mytextediter.ui.components.*
+import com.helloluckyhuang.kocoeditor.ui.components.*
 
 private object BesideRow : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,

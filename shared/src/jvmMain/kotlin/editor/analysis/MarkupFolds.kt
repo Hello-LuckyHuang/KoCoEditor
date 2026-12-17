@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.editor.analysis
+package com.helloluckyhuang.kocoeditor.editor.analysis
 
 import java.nio.charset.Charset
 

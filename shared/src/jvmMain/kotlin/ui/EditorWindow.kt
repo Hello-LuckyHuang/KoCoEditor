@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
@@ -25,27 +25,27 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import com.helloluckyhuang.mytextediter.app.Action
-import com.helloluckyhuang.mytextediter.app.CodeSupport
-import com.helloluckyhuang.mytextediter.app.Editor
-import com.helloluckyhuang.mytextediter.app.StartupTrace
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.text.FULL_ANALYSIS_LIMIT
-import com.helloluckyhuang.mytextediter.ui.components.Accent
-import com.helloluckyhuang.mytextediter.ui.components.ButtonText
-import com.helloluckyhuang.mytextediter.ui.components.choiceSurface
-import com.helloluckyhuang.mytextediter.ui.components.controlSurface
-import com.helloluckyhuang.mytextediter.ui.components.Field
-import com.helloluckyhuang.mytextediter.ui.components.InkColor
-import com.helloluckyhuang.mytextediter.ui.components.Label
-import com.helloluckyhuang.mytextediter.ui.components.Line
-import com.helloluckyhuang.mytextediter.ui.components.Paper
-import com.helloluckyhuang.mytextediter.ui.components.Surface
-import com.helloluckyhuang.mytextediter.ui.components.tone
-import com.helloluckyhuang.mytextediter.ui.editor.UnifiedTextBox
-import com.helloluckyhuang.mytextediter.ui.explorer.Explorer
-import com.helloluckyhuang.mytextediter.ui.explorer.WorkspacePanel
-import com.helloluckyhuang.mytextediter.workspace.*
+import com.helloluckyhuang.kocoeditor.app.Action
+import com.helloluckyhuang.kocoeditor.app.CodeSupport
+import com.helloluckyhuang.kocoeditor.app.Editor
+import com.helloluckyhuang.kocoeditor.app.StartupTrace
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.text.FULL_ANALYSIS_LIMIT
+import com.helloluckyhuang.kocoeditor.ui.components.Accent
+import com.helloluckyhuang.kocoeditor.ui.components.ButtonText
+import com.helloluckyhuang.kocoeditor.ui.components.choiceSurface
+import com.helloluckyhuang.kocoeditor.ui.components.controlSurface
+import com.helloluckyhuang.kocoeditor.ui.components.Field
+import com.helloluckyhuang.kocoeditor.ui.components.InkColor
+import com.helloluckyhuang.kocoeditor.ui.components.Label
+import com.helloluckyhuang.kocoeditor.ui.components.Line
+import com.helloluckyhuang.kocoeditor.ui.components.Paper
+import com.helloluckyhuang.kocoeditor.ui.components.Surface
+import com.helloluckyhuang.kocoeditor.ui.components.tone
+import com.helloluckyhuang.kocoeditor.ui.editor.UnifiedTextBox
+import com.helloluckyhuang.kocoeditor.ui.explorer.Explorer
+import com.helloluckyhuang.kocoeditor.ui.explorer.WorkspacePanel
+import com.helloluckyhuang.kocoeditor.workspace.*
 
 internal class Command(val name: String, val key: String = "", val run: () -> Unit)
 internal fun editCommands(e: Editor): List<Command> = listOf(
@@ -241,7 +241,7 @@ internal fun FrameWindowScope.EditorWindow(ws: Workspace, trace: StartupTrace?) 
 
 @Composable
 internal fun ColumnScope.EditorContent(editor: Editor, trace: StartupTrace?,
-    doc: com.helloluckyhuang.mytextediter.editor.DocumentState, focused: Boolean) {
+    doc: com.helloluckyhuang.kocoeditor.editor.DocumentState, focused: Boolean) {
     if (focused && editor.search) SearchBar(editor)
     Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
     UnifiedTextBox(editor, Modifier.weight(1f).fillMaxWidth(), trace, doc, focused)

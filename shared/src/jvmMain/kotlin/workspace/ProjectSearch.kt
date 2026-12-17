@@ -1,8 +1,8 @@
-package com.helloluckyhuang.mytextediter.workspace
+package com.helloluckyhuang.kocoeditor.workspace
 
-import com.helloluckyhuang.mytextediter.editor.Span
-import com.helloluckyhuang.mytextediter.search.*
-import com.helloluckyhuang.mytextediter.text.TextFile
+import com.helloluckyhuang.kocoeditor.editor.Span
+import com.helloluckyhuang.kocoeditor.search.*
+import com.helloluckyhuang.kocoeditor.text.TextFile
 import java.nio.file.*
 import java.util.regex.Pattern
 import kotlin.io.path.name

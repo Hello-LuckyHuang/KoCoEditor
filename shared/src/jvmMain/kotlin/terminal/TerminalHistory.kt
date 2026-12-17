@@ -1,7 +1,7 @@
-package com.helloluckyhuang.mytextediter.terminal
+package com.helloluckyhuang.kocoeditor.terminal
 
-import com.helloluckyhuang.mytextediter.text.atomicWrite
-import com.helloluckyhuang.mytextediter.workspace.sessionFile
+import com.helloluckyhuang.kocoeditor.text.atomicWrite
+import com.helloluckyhuang.kocoeditor.workspace.sessionFile
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files

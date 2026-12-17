@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.editor
+package com.helloluckyhuang.kocoeditor.editor
 
 internal data class TextEdit(val from: Long, val to: Long, val delta: Long) {
     fun map(at: Long): Long? = when {

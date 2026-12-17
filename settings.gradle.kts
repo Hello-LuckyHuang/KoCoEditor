@@ -1,4 +1,4 @@
-rootProject.name = "MyTextEditer"
+rootProject.name = "KoCoEditor"
 
 pluginManagement {
     repositories {

@@ -1,6 +1,6 @@
-package com.helloluckyhuang.mytextediter.workspace
+package com.helloluckyhuang.kocoeditor.workspace
 
-import com.helloluckyhuang.mytextediter.text.atomicWrite
+import com.helloluckyhuang.kocoeditor.text.atomicWrite
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel

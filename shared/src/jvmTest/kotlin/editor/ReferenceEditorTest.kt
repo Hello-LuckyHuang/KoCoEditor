@@ -1,14 +1,14 @@
-package com.helloluckyhuang.mytextediter.editor
+package com.helloluckyhuang.kocoeditor.editor
 
 import androidx.compose.ui.input.key.Key
-import com.helloluckyhuang.mytextediter.editor.layout.WrapLayout
-import com.helloluckyhuang.mytextediter.language.Syntax
-import com.helloluckyhuang.mytextediter.settings.DEFAULT_FONT
-import com.helloluckyhuang.mytextediter.text.DisplayColumns
-import com.helloluckyhuang.mytextediter.text.TextFile
-import com.helloluckyhuang.mytextediter.text.characters
-import com.helloluckyhuang.mytextediter.text.editorPage
-import com.helloluckyhuang.mytextediter.ui.editor.SkiaLines
+import com.helloluckyhuang.kocoeditor.editor.layout.WrapLayout
+import com.helloluckyhuang.kocoeditor.language.Syntax
+import com.helloluckyhuang.kocoeditor.settings.DEFAULT_FONT
+import com.helloluckyhuang.kocoeditor.text.DisplayColumns
+import com.helloluckyhuang.kocoeditor.text.TextFile
+import com.helloluckyhuang.kocoeditor.text.characters
+import com.helloluckyhuang.kocoeditor.text.editorPage
+import com.helloluckyhuang.kocoeditor.ui.editor.SkiaLines
 import kotlinx.coroutines.*
 import org.jetbrains.skia.Surface
 import kotlin.test.*

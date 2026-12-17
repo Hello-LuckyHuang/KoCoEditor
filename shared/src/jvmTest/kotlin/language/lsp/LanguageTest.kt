@@ -1,8 +1,8 @@
-package com.helloluckyhuang.mytextediter.language.lsp
+package com.helloluckyhuang.kocoeditor.language.lsp
 
-import com.helloluckyhuang.mytextediter.language.Syntax
-import com.helloluckyhuang.mytextediter.language.languageOf
-import com.helloluckyhuang.mytextediter.text.TextFile
+import com.helloluckyhuang.kocoeditor.language.Syntax
+import com.helloluckyhuang.kocoeditor.language.languageOf
+import com.helloluckyhuang.kocoeditor.text.TextFile
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.Position
 import java.nio.file.Files

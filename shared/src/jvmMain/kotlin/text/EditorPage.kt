@@ -1,6 +1,6 @@
-package com.helloluckyhuang.mytextediter.text
+package com.helloluckyhuang.kocoeditor.text
 
-import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.kocoeditor.settings.Appearance
 
 // Bound full-document syntax analysis and language server snapshots alike.
 internal const val FULL_ANALYSIS_LIMIT = 2L * 1024 * 1024

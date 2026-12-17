@@ -1,11 +1,11 @@
-package com.helloluckyhuang.mytextediter.language.lsp
+package com.helloluckyhuang.kocoeditor.language.lsp
 
-import com.helloluckyhuang.mytextediter.editor.analysis.Block
-import com.helloluckyhuang.mytextediter.editor.analysis.FoldKind
+import com.helloluckyhuang.kocoeditor.editor.analysis.Block
+import com.helloluckyhuang.kocoeditor.editor.analysis.FoldKind
 import org.eclipse.lsp4j.FoldingRange
-import com.helloluckyhuang.mytextediter.text.FULL_ANALYSIS_LIMIT
-import com.helloluckyhuang.mytextediter.text.TextFile
-import com.helloluckyhuang.mytextediter.text.wordPart
+import com.helloluckyhuang.kocoeditor.text.FULL_ANALYSIS_LIMIT
+import com.helloluckyhuang.kocoeditor.text.TextFile
+import com.helloluckyhuang.kocoeditor.text.wordPart
 import org.eclipse.lsp4j.Position
 
 // Conversion belongs to the LSP boundary, never to viewport rendering. Only a

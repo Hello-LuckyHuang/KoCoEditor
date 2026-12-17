@@ -6,16 +6,16 @@ param(
 $ErrorActionPreference = 'Stop'
 $sample = Get-Item -LiteralPath $File
 if ($sample.PSIsContainer) { throw 'Select a regular text file.' }
-$verb = [Microsoft.Win32.Registry]::ClassesRoot.OpenSubKey('*\shell\MyTextEditer\command')
-if (!$verb -or $verb.GetValue('') -notlike '*\MyTextEditer.exe" "%1"') { throw 'Run windows\install.ps1 first.' }
+$verb = [Microsoft.Win32.Registry]::ClassesRoot.OpenSubKey('*\shell\KoCoEditor\command')
+if (!$verb -or $verb.GetValue('') -notlike '*\KoCoEditor.exe" "%1"') { throw 'Run windows\install.ps1 first.' }
 $start = [Diagnostics.ProcessStartInfo]::new($sample.FullName)
 $start.UseShellExecute = $true
-$start.Verb = 'MyTextEditer'
+$start.Verb = 'KoCoEditor'
 $old = @($env:MTE_BENCH_START,$env:MTE_BENCH_RESULT,$env:MTE_BENCH_EXIT)
 try {
     $env:MTE_BENCH_EXIT = '1'
     for ($iteration = 1; $iteration -le $Count; $iteration++) {
-        if (Get-Process -Name MyTextEditer,OpenText -ErrorAction SilentlyContinue) {
+        if (Get-Process -Name KoCoEditor,OpenText -ErrorAction SilentlyContinue) {
             throw 'Close the existing editor windows before measuring a cold launch.'
         }
         $result = Join-Path ([IO.Path]::GetTempPath()) ('mte-' + [guid]::NewGuid().ToString('N') + '.csv')

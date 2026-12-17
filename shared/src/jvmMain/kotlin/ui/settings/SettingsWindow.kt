@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui.settings
+package com.helloluckyhuang.kocoeditor.ui.settings
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
@@ -26,29 +26,30 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.DialogWindow
 import androidx.compose.ui.window.rememberDialogState
-import com.helloluckyhuang.mytextediter.editor.layout.TextLayout
-import com.helloluckyhuang.mytextediter.language.lsp.LanguageServers
-import com.helloluckyhuang.mytextediter.language.Syntax
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.settings.DEFAULT_FONT
-import com.helloluckyhuang.mytextediter.settings.EditorSettings
-import com.helloluckyhuang.mytextediter.settings.MAX_SIZE
-import com.helloluckyhuang.mytextediter.settings.MIN_SIZE
-import com.helloluckyhuang.mytextediter.text.TAB_SIZE
-import com.helloluckyhuang.mytextediter.ui.components.Accent
-import com.helloluckyhuang.mytextediter.ui.components.ButtonText
-import com.helloluckyhuang.mytextediter.ui.components.choiceSurface
-import com.helloluckyhuang.mytextediter.ui.components.controlSurface
-import com.helloluckyhuang.mytextediter.ui.components.Field
-import com.helloluckyhuang.mytextediter.ui.components.InkColor
-import com.helloluckyhuang.mytextediter.ui.components.Label
-import com.helloluckyhuang.mytextediter.ui.components.Line
-import com.helloluckyhuang.mytextediter.ui.components.Paper
-import com.helloluckyhuang.mytextediter.ui.components.Surface
-import com.helloluckyhuang.mytextediter.ui.components.tone
-import com.helloluckyhuang.mytextediter.ui.IconButton
-import com.helloluckyhuang.mytextediter.ui.uiText
-import com.helloluckyhuang.mytextediter.workspace.Workspace
+import com.helloluckyhuang.kocoeditor.app.NAME
+import com.helloluckyhuang.kocoeditor.editor.layout.TextLayout
+import com.helloluckyhuang.kocoeditor.language.lsp.LanguageServers
+import com.helloluckyhuang.kocoeditor.language.Syntax
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.settings.DEFAULT_FONT
+import com.helloluckyhuang.kocoeditor.settings.EditorSettings
+import com.helloluckyhuang.kocoeditor.settings.MAX_SIZE
+import com.helloluckyhuang.kocoeditor.settings.MIN_SIZE
+import com.helloluckyhuang.kocoeditor.text.TAB_SIZE
+import com.helloluckyhuang.kocoeditor.ui.components.Accent
+import com.helloluckyhuang.kocoeditor.ui.components.ButtonText
+import com.helloluckyhuang.kocoeditor.ui.components.choiceSurface
+import com.helloluckyhuang.kocoeditor.ui.components.controlSurface
+import com.helloluckyhuang.kocoeditor.ui.components.Field
+import com.helloluckyhuang.kocoeditor.ui.components.InkColor
+import com.helloluckyhuang.kocoeditor.ui.components.Label
+import com.helloluckyhuang.kocoeditor.ui.components.Line
+import com.helloluckyhuang.kocoeditor.ui.components.Paper
+import com.helloluckyhuang.kocoeditor.ui.components.Surface
+import com.helloluckyhuang.kocoeditor.ui.components.tone
+import com.helloluckyhuang.kocoeditor.ui.IconButton
+import com.helloluckyhuang.kocoeditor.ui.uiText
+import com.helloluckyhuang.kocoeditor.workspace.Workspace
 import kotlinx.coroutines.*
 import org.jetbrains.skia.FontMgr
 
@@ -293,7 +294,7 @@ private val options = listOf(
         EditorSettings::selection) { copy(selection = it) }
 )
 
-private val Muted get() = com.helloluckyhuang.mytextediter.ui.Muted
+private val Muted get() = com.helloluckyhuang.kocoeditor.ui.Muted
 private val Selected get() = tone(Color(0xFFDCEEEA), 0xFF344D62)
 
 @Composable
@@ -388,7 +389,7 @@ internal fun SettingsWindow(ws: Workspace) {
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    com.helloluckyhuang.mytextediter.terminal.validateTerminalSettings(settings)
+                    com.helloluckyhuang.kocoeditor.terminal.validateTerminalSettings(settings)
                 }
                 Appearance.save(settings, backup = imported)
                 ws.tabs.forEach { tab ->
@@ -438,7 +439,7 @@ internal fun SettingsWindow(ws: Workspace) {
                 else -> false
             }
         }) {
-        if (themePicker) com.helloluckyhuang.mytextediter.ui.SwingPicker(window, null, false, null,
+        if (themePicker) com.helloluckyhuang.kocoeditor.ui.SwingPicker(window, null, false, null,
             dismiss = { themePicker = false }, failed = { error = it; themePicker = false }) { path ->
             themePicker = false
             scope.launch {
@@ -459,8 +460,8 @@ internal fun SettingsWindow(ws: Workspace) {
             }
         }
         transfer?.let { exporting ->
-            com.helloluckyhuang.mytextediter.ui.SwingPicker(window, null, false,
-                if (exporting) "MyTextEditer.properties" else null,
+            com.helloluckyhuang.kocoeditor.ui.SwingPicker(window, null, false,
+                if (exporting) "$NAME.properties" else null,
                 dismiss = { transfer = null }, failed = { error = it; transfer = null }) { path ->
                 transfer = null
                 scope.launch {
@@ -563,7 +564,7 @@ internal fun SettingsWindow(ws: Workspace) {
                                         val initial = runCatching {
                                             if (java.nio.file.Files.exists(path)) java.nio.file.Files.readString(path).removePrefix("\uFEFF") else "{}"
                                         }
-                                        initial.onSuccess { ws.prompt = com.helloluckyhuang.mytextediter.app.Prompt.Configure(true, it) }
+                                        initial.onSuccess { ws.prompt = com.helloluckyhuang.kocoeditor.app.Prompt.Configure(true, it) }
                                             .onFailure { error = it.message.orEmpty() }
                                     }
                                 }
@@ -589,7 +590,7 @@ internal fun SettingsWindow(ws: Workspace) {
                                                 }
                                             }
                                             val presets = when (entry.id) {
-                                                "terminalShell" -> listOf("系统默认") + com.helloluckyhuang.mytextediter.terminal.Shell.entries.map { it.label }
+                                                "terminalShell" -> listOf("系统默认") + com.helloluckyhuang.kocoeditor.terminal.Shell.entries.map { it.label }
                                                 "terminalFont" -> listOf("跟随编辑器") + fonts
                                                 "terminalDirectory" -> listOf("用户主目录")
                                                 else -> emptyList()

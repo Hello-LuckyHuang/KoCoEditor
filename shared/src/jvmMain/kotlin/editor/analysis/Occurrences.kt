@@ -1,9 +1,9 @@
-package com.helloluckyhuang.mytextediter.editor.analysis
+package com.helloluckyhuang.kocoeditor.editor.analysis
 
-import com.helloluckyhuang.mytextediter.text.Page
-import com.helloluckyhuang.mytextediter.text.Row
-import com.helloluckyhuang.mytextediter.text.column
-import com.helloluckyhuang.mytextediter.text.wordPart
+import com.helloluckyhuang.kocoeditor.text.Page
+import com.helloluckyhuang.kocoeditor.text.Row
+import com.helloluckyhuang.kocoeditor.text.column
+import com.helloluckyhuang.kocoeditor.text.wordPart
 import kotlinx.coroutines.*
 import java.nio.charset.Charset
 

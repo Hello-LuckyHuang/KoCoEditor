@@ -1,7 +1,7 @@
-package com.helloluckyhuang.mytextediter.editor.analysis
+package com.helloluckyhuang.kocoeditor.editor.analysis
 
-import com.helloluckyhuang.mytextediter.text.Page
-import com.helloluckyhuang.mytextediter.text.tabAdvance
+import com.helloluckyhuang.kocoeditor.text.Page
+import com.helloluckyhuang.kocoeditor.text.tabAdvance
 
 // Each line inherits the actual columns of its less-indented ancestors.
 // For example, 0 -> 2 -> 6 -> 10 produces guides at 0, 2 and 6.

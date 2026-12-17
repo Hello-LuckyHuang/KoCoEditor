@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -9,18 +9,18 @@ import androidx.compose.ui.focus.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.*
-import com.helloluckyhuang.mytextediter.app.Prompt
-import com.helloluckyhuang.mytextediter.language.lsp.LanguageServers
-import com.helloluckyhuang.mytextediter.language.Syntax
-import com.helloluckyhuang.mytextediter.platform.pickSwingPath
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.ui.components.ButtonText
-import com.helloluckyhuang.mytextediter.ui.components.Field
-import com.helloluckyhuang.mytextediter.ui.components.InkColor
-import com.helloluckyhuang.mytextediter.ui.components.Label
-import com.helloluckyhuang.mytextediter.ui.components.Paper
-import com.helloluckyhuang.mytextediter.ui.settings.SettingsWindow
-import com.helloluckyhuang.mytextediter.workspace.Workspace
+import com.helloluckyhuang.kocoeditor.app.Prompt
+import com.helloluckyhuang.kocoeditor.language.lsp.LanguageServers
+import com.helloluckyhuang.kocoeditor.language.Syntax
+import com.helloluckyhuang.kocoeditor.platform.pickSwingPath
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.ui.components.ButtonText
+import com.helloluckyhuang.kocoeditor.ui.components.Field
+import com.helloluckyhuang.kocoeditor.ui.components.InkColor
+import com.helloluckyhuang.kocoeditor.ui.components.Label
+import com.helloluckyhuang.kocoeditor.ui.components.Paper
+import com.helloluckyhuang.kocoeditor.ui.settings.SettingsWindow
+import com.helloluckyhuang.kocoeditor.workspace.Workspace
 import java.awt.Window
 import java.nio.file.Files
 import java.nio.file.LinkOption

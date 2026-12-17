@@ -1,6 +1,6 @@
-package com.helloluckyhuang.mytextediter.search
+package com.helloluckyhuang.kocoeditor.search
 
-import com.helloluckyhuang.mytextediter.editor.Span
+import com.helloluckyhuang.kocoeditor.editor.Span
 
 internal data class SearchOptions(val regex: Boolean, val matchCase: Boolean, val wholeWord: Boolean) {
     val plain get() = !regex && matchCase && !wholeWord

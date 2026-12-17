@@ -1,10 +1,10 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
-import com.helloluckyhuang.mytextediter.workspace.Workspace
+import com.helloluckyhuang.kocoeditor.workspace.Workspace
 import androidx.compose.foundation.text.*
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.runtime.*
@@ -24,10 +24,10 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.*
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.terminal.*
-import com.helloluckyhuang.mytextediter.ui.components.*
-import com.helloluckyhuang.mytextediter.ui.editor.ScrollTrack
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.terminal.*
+import com.helloluckyhuang.kocoeditor.ui.components.*
+import com.helloluckyhuang.kocoeditor.ui.editor.ScrollTrack
 import com.jediterm.terminal.TerminalColor
 import com.jediterm.terminal.TextStyle.Option
 import com.jediterm.terminal.util.CharUtils

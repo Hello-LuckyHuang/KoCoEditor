@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.editor
+package com.helloluckyhuang.kocoeditor.editor
 
 internal const val CURSOR_LIMIT = 1000
 internal data class Span(val anchor: Long, val head: Long) {

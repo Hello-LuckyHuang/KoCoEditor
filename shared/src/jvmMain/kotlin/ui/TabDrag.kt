@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -13,10 +13,10 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.unit.*
-import com.helloluckyhuang.mytextediter.app.Editor
-import com.helloluckyhuang.mytextediter.terminal.TerminalSession
-import com.helloluckyhuang.mytextediter.ui.components.*
-import com.helloluckyhuang.mytextediter.workspace.*
+import com.helloluckyhuang.kocoeditor.app.Editor
+import com.helloluckyhuang.kocoeditor.terminal.TerminalSession
+import com.helloluckyhuang.kocoeditor.ui.components.*
+import com.helloluckyhuang.kocoeditor.workspace.*
 import kotlin.math.roundToInt
 
 private class Strip(val bounds: Rect, val state: LazyListState)

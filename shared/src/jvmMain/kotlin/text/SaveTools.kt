@@ -1,7 +1,7 @@
-package com.helloluckyhuang.mytextediter.text
+package com.helloluckyhuang.kocoeditor.text
 
-import com.helloluckyhuang.mytextediter.language.lsp.LanguageServers
-import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.kocoeditor.language.lsp.LanguageServers
+import com.helloluckyhuang.kocoeditor.settings.Appearance
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path

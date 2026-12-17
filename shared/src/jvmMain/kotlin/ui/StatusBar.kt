@@ -1,6 +1,6 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
-import com.helloluckyhuang.mytextediter.editor.analysis.atBody
+import com.helloluckyhuang.kocoeditor.editor.analysis.atBody
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -14,16 +14,16 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
-import com.helloluckyhuang.mytextediter.app.Editor
-import com.helloluckyhuang.mytextediter.editor.DocumentState
-import com.helloluckyhuang.mytextediter.language.languageOf
-import com.helloluckyhuang.mytextediter.text.column
-import com.helloluckyhuang.mytextediter.text.Encoding
-import com.helloluckyhuang.mytextediter.ui.components.*
+import com.helloluckyhuang.kocoeditor.app.Editor
+import com.helloluckyhuang.kocoeditor.editor.DocumentState
+import com.helloluckyhuang.kocoeditor.language.languageOf
+import com.helloluckyhuang.kocoeditor.text.column
+import com.helloluckyhuang.kocoeditor.text.Encoding
+import com.helloluckyhuang.kocoeditor.ui.components.*
 import java.nio.charset.Charset
 import java.nio.file.Path
-import com.helloluckyhuang.mytextediter.workspace.Workspace
-import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.kocoeditor.workspace.Workspace
+import com.helloluckyhuang.kocoeditor.settings.Appearance
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 

@@ -1,6 +1,6 @@
-package com.helloluckyhuang.mytextediter.text
+package com.helloluckyhuang.kocoeditor.text
 
-import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.kocoeditor.settings.Appearance
 
 internal fun wordPart(cp: Int): Boolean {
     val custom = Appearance.current.separators

@@ -1,8 +1,8 @@
-package com.helloluckyhuang.mytextediter.language.lsp
+package com.helloluckyhuang.kocoeditor.language.lsp
 
 import com.google.gson.JsonParser
-import com.helloluckyhuang.mytextediter.app.NAME
-import com.helloluckyhuang.mytextediter.text.atomicWrite
+import com.helloluckyhuang.kocoeditor.app.NAME
+import com.helloluckyhuang.kocoeditor.text.atomicWrite
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.isRegularFile

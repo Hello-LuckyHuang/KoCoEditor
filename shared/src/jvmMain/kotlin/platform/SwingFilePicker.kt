@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.platform
+package com.helloluckyhuang.kocoeditor.platform
 
 import com.formdev.flatlaf.FlatLightLaf
 import kotlinx.coroutines.suspendCancellableCoroutine

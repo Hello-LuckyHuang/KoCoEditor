@@ -1,6 +1,6 @@
-package com.helloluckyhuang.mytextediter.app
+package com.helloluckyhuang.kocoeditor.app
 
-import com.helloluckyhuang.mytextediter.text.*
+import com.helloluckyhuang.kocoeditor.text.*
 import java.net.HttpURLConnection
 import java.net.URI
 import kotlinx.coroutines.*

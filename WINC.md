@@ -6,8 +6,8 @@
 
 - 按 Ctrl+, 打开设置，Ctrl+F 搜索设置项。更改一般在点“确定”后生效。
 - 外观默认跟随系统，只内置经典亮色和经典暗色。选择“导入 VS Code 配色主题…”打开主题 JSON 或 JSONC，预览并保存后立即应用。支持常用的编辑器前景、背景、行号、光标、选区、活动行、缩进线、括号匹配、吸顶背景和关键词、字符串、注释、数字等配色。不会执行扩展代码。包含文件必须在主题所在目录或子目录内，最多读取八层。未实现完整的 TextMate 选择器优先级、语法注入或工作台所有颜色。
-- 默认开启热退出。草稿以未加密的本地文件保存在 `%LOCALAPPDATA%\MyTextEditer\drafts`。无参数启动时恢复草稿。检测到原件已变化时会恢复为未命名副本。处理敏感内容时可关闭此选项。
-- 设置保存在 `%LOCALAPPDATA%\MyTextEditer\settings.properties`。确认导入前备份至同目录的 `settings.backup.properties`。导入保留本机的自动执行工具设置。快捷键示例为 `Ctrl+J=新建文本文件;Ctrl+K Ctrl+S=设置`。
+- 默认开启热退出。草稿以未加密的本地文件保存在 `%LOCALAPPDATA%\KoCoEditor\drafts`。无参数启动时恢复草稿。检测到原件已变化时会恢复为未命名副本。处理敏感内容时可关闭此选项。
+- 设置保存在 `%LOCALAPPDATA%\KoCoEditor\settings.properties`。确认导入前备份至同目录的 `settings.backup.properties`。导入保留本机的自动执行工具设置。快捷键示例为 `Ctrl+J=新建文本文件;Ctrl+K Ctrl+S=设置`。
 - 格式化和修复命令接受 JSON 对象，例如 `{"go":["C:/Go/bin/gofmt.exe"]}`。第一个参数是可信程序的绝对路径，后续参数可含 `{file}`。通过标准输入输出传递 UTF-8 文本。仅在信任工具及项目时开启自动执行功能。
 
 ## 语言服务器

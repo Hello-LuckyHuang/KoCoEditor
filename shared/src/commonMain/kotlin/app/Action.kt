@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.app
+package com.helloluckyhuang.kocoeditor.app
 
 internal enum class Action(val label: String) {
     New("新建"), Open("打开"), Save("保存"), SaveAs("另存为"), Find("查找"),

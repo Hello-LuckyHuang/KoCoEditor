@@ -1,15 +1,15 @@
-package com.helloluckyhuang.mytextediter.editor.layout
+package com.helloluckyhuang.kocoeditor.editor.layout
 
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.settings.DEFAULT_FONT
-import com.helloluckyhuang.mytextediter.settings.EditorSettings
-import com.helloluckyhuang.mytextediter.text.characters
-import com.helloluckyhuang.mytextediter.text.DisplayColumns
-import com.helloluckyhuang.mytextediter.text.graphemeFloor
-import com.helloluckyhuang.mytextediter.text.Page
-import com.helloluckyhuang.mytextediter.text.Row
-import com.helloluckyhuang.mytextediter.text.TAB_SIZE
-import com.helloluckyhuang.mytextediter.text.visualEnd
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.settings.DEFAULT_FONT
+import com.helloluckyhuang.kocoeditor.settings.EditorSettings
+import com.helloluckyhuang.kocoeditor.text.characters
+import com.helloluckyhuang.kocoeditor.text.DisplayColumns
+import com.helloluckyhuang.kocoeditor.text.graphemeFloor
+import com.helloluckyhuang.kocoeditor.text.Page
+import com.helloluckyhuang.kocoeditor.text.Row
+import com.helloluckyhuang.kocoeditor.text.TAB_SIZE
+import com.helloluckyhuang.kocoeditor.text.visualEnd
 import java.nio.charset.Charset
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.paragraph.*

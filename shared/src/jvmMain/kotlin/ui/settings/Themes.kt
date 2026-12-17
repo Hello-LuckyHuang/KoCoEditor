@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui.settings
+package com.helloluckyhuang.kocoeditor.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -8,9 +8,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.google.gson.JsonParser
-import com.helloluckyhuang.mytextediter.settings.EditorSettings
-import com.helloluckyhuang.mytextediter.ui.*
-import com.helloluckyhuang.mytextediter.ui.components.*
+import com.helloluckyhuang.kocoeditor.settings.EditorSettings
+import com.helloluckyhuang.kocoeditor.ui.*
+import com.helloluckyhuang.kocoeditor.ui.components.*
 import java.nio.file.Files
 import java.nio.file.Path
 

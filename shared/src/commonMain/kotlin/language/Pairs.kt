@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.language
+package com.helloluckyhuang.kocoeditor.language
 
 
 internal const val OPEN = "([{"

@@ -1,9 +1,9 @@
-package com.helloluckyhuang.mytextediter.search
+package com.helloluckyhuang.kocoeditor.search
 
-import com.helloluckyhuang.mytextediter.editor.CURSOR_LIMIT
-import com.helloluckyhuang.mytextediter.editor.Span
-import com.helloluckyhuang.mytextediter.text.TextFile
-import com.helloluckyhuang.mytextediter.text.wordPart
+import com.helloluckyhuang.kocoeditor.editor.CURSOR_LIMIT
+import com.helloluckyhuang.kocoeditor.editor.Span
+import com.helloluckyhuang.kocoeditor.text.TextFile
+import com.helloluckyhuang.kocoeditor.text.wordPart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.util.regex.Matcher

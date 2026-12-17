@@ -1,5 +1,5 @@
-package com.helloluckyhuang.mytextediter
+package com.helloluckyhuang.kocoeditor
 
-import com.helloluckyhuang.mytextediter.ui.launchEditor
+import com.helloluckyhuang.kocoeditor.ui.launchEditor
 
 fun main(args: Array<String>) = launchEditor(args)

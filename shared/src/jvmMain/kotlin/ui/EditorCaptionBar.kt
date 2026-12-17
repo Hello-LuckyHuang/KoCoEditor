@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -8,10 +8,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import com.helloluckyhuang.mytextediter.app.NAME
-import com.helloluckyhuang.mytextediter.app.StartupTrace
-import com.helloluckyhuang.mytextediter.ui.components.*
-import com.helloluckyhuang.mytextediter.workspace.Workspace
+import com.helloluckyhuang.kocoeditor.app.NAME
+import com.helloluckyhuang.kocoeditor.app.StartupTrace
+import com.helloluckyhuang.kocoeditor.ui.components.*
+import com.helloluckyhuang.kocoeditor.workspace.Workspace
 import top.yukonga.miuix.kmp.window.LocalMiuixWindowInfo
 import top.yukonga.miuix.kmp.window.MiuixCaptionBar
 import top.yukonga.miuix.kmp.window.WindowDraggableArea

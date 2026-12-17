@@ -1,7 +1,7 @@
-package com.helloluckyhuang.mytextediter.language.lsp
+package com.helloluckyhuang.kocoeditor.language.lsp
 
-import com.helloluckyhuang.mytextediter.app.NAME
-import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.kocoeditor.app.NAME
+import com.helloluckyhuang.kocoeditor.settings.Appearance
 import java.net.URI
 import java.nio.file.Path
 import java.util.concurrent.*

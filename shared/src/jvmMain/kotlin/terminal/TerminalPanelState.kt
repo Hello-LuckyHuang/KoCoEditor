@@ -1,11 +1,11 @@
-package com.helloluckyhuang.mytextediter.terminal
+package com.helloluckyhuang.kocoeditor.terminal
 
 import androidx.compose.runtime.*
-import com.helloluckyhuang.mytextediter.workspace.Workspace
-import com.helloluckyhuang.mytextediter.app.Editor
+import com.helloluckyhuang.kocoeditor.workspace.Workspace
+import com.helloluckyhuang.kocoeditor.app.Editor
 import java.nio.file.Path
-import com.helloluckyhuang.mytextediter.app.Prompt
-import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.kocoeditor.app.Prompt
+import com.helloluckyhuang.kocoeditor.settings.Appearance
 import kotlinx.coroutines.*
 
 internal class TerminalPanelState(private val ws: Workspace) {

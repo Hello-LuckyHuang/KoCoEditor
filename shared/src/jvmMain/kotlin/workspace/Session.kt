@@ -1,8 +1,8 @@
-package com.helloluckyhuang.mytextediter.workspace
+package com.helloluckyhuang.kocoeditor.workspace
 
-import com.helloluckyhuang.mytextediter.app.*
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.text.*
+import com.helloluckyhuang.kocoeditor.app.*
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.text.*
 import java.nio.ByteBuffer
 import java.nio.file.*
 import java.nio.file.StandardWatchEventKinds.*

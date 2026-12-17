@@ -1,6 +1,6 @@
-package com.helloluckyhuang.mytextediter.language
+package com.helloluckyhuang.kocoeditor.language
 
-import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.kocoeditor.settings.Appearance
 import java.nio.file.Path
 
 internal fun languageOf(path: Path?): String {

@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -15,11 +15,11 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.*
-import com.helloluckyhuang.mytextediter.app.*
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.ui.components.*
-import com.helloluckyhuang.mytextediter.workspace.*
-import com.helloluckyhuang.mytextediter.terminal.*
+import com.helloluckyhuang.kocoeditor.app.*
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.ui.components.*
+import com.helloluckyhuang.kocoeditor.workspace.*
+import com.helloluckyhuang.kocoeditor.terminal.*
 import kotlinx.coroutines.launch
 
 internal val Chrome get() = tone(Color(0xFFEEF0F3), 0xFF191B1F)
@@ -35,7 +35,7 @@ internal fun EmptyWorkspace(ws: Workspace, trace: StartupTrace?) {
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon("files", Color(0xFFABBBC9), Modifier.size(40.dp))
             Spacer(Modifier.height(10.dp))
-            Label("MyTextEditer", color = Muted, bold = true)
+            Label(NAME, color = Muted, bold = true)
             Spacer(Modifier.height(13.dp))
             StartAction("file-plus-2", "新建文件", "Ctrl+N", ws::newTab)
             StartAction("file", "打开文件", "Ctrl+O", ws::chooseFile)

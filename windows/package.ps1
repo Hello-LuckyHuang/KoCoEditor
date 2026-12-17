@@ -2,8 +2,8 @@
 param([string]$Jdk25 = $env:JAVA25_HOME)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
-$sourceApp = Join-Path $project 'desktopApp\build\compose\binaries\main\app\MyTextEditer\app'
-$sourceConfig = Get-Content "$sourceApp\MyTextEditer.cfg" -Encoding UTF8
+$sourceApp = Join-Path $project 'desktopApp\build\compose\binaries\main\app\KoCoEditor\app'
+$sourceConfig = Get-Content "$sourceApp\KoCoEditor.cfg" -Encoding UTF8
 $main = ($sourceConfig | Where-Object { $_.StartsWith('app.mainclass=') }).Substring(14)
 $classpath = $sourceConfig | Where-Object { $_.StartsWith('app.classpath=') } | ForEach-Object {
     $_.Substring(14).Replace('$APPDIR', $sourceApp)
@@ -22,7 +22,7 @@ $build = Join-Path $project 'desktopApp\build\windows'
 $stage = Join-Path $build ([guid]::NewGuid().ToString('N'))
 $inputDir = New-Item -ItemType Directory -Path "$stage\input" -Force
 $runtime = "$stage\runtime"
-$dest = "$stage\MyTextEditer"
+$dest = "$stage\KoCoEditor"
 $fat = "$inputDir\editor.jar"
 Copy-Item "$sourceApp\skiko-windows-x64.dll*", "$sourceApp\icudtl.dat" -Destination $inputDir
 
@@ -61,21 +61,21 @@ $modules = 'java.desktop,java.logging,java.management,jdk.charsets,jdk.crypto.ec
 & "$Jdk25\bin\jlink.exe" --add-modules $modules --strip-debug --no-man-pages --no-header-files --output $runtime
 if ($LASTEXITCODE) { throw 'jlink failed.' }
 
-& "$Jdk25\bin\jpackage.exe" --type app-image --runtime-image $runtime --input $inputDir --name MyTextEditer --main-jar editor.jar --main-class $main --dest $stage
+& "$Jdk25\bin\jpackage.exe" --type app-image --runtime-image $runtime --input $inputDir --name KoCoEditor --main-jar editor.jar --main-class $main --dest $stage
 if ($LASTEXITCODE) { throw 'jpackage failed.' }
 
 $options = @($sourceConfig | Where-Object {
     $_.StartsWith('java-options=') -and $_ -notmatch 'java-options=-D(jpackage|compose.application.resources|skiko.library.path)'
 } | ForEach-Object { $_.Substring(13) })
 $options += @('--enable-native-access=ALL-UNNAMED', '-XX:-UsePerfData')
-$config = "$dest\app\MyTextEditer.cfg"
+$config = "$dest\app\KoCoEditor.cfg"
 foreach ($option in $options) { Add-Content $config "java-options=$option" -Encoding ASCII }
 Add-Content $config 'java-options=-Dskiko.library.path=$APPDIR' -Encoding ASCII
 Add-Content $config 'java-options=-XX:AOTCache=$APPDIR\editor.aot' -Encoding ASCII
 
 # AOT is built once, using generated input only. No process is kept after this build.
 $sample = "$stage\sample.log"
-[IO.File]::WriteAllText($sample, ("2026-12-15 12:00 INFO  MyTextEditer build sample " + [char]0x4e2d + [char]0x6587 + [Environment]::NewLine) * 4096)
+[IO.File]::WriteAllText($sample, ("2026-12-15 12:00 INFO  KoCoEditor build sample " + [char]0x4e2d + [char]0x6587 + [Environment]::NewLine) * 4096)
 $archive = "$dest\app\editor.aot"
 $old = @($env:MTE_BENCH_START,$env:MTE_BENCH_RESULT,$env:MTE_BENCH_EXIT)
 try {

@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.ui.settings
+package com.helloluckyhuang.kocoeditor.ui.settings
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
@@ -19,10 +19,10 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import com.helloluckyhuang.mytextediter.ui.Icon
-import com.helloluckyhuang.mytextediter.ui.Muted
-import com.helloluckyhuang.mytextediter.ui.components.*
-import com.helloluckyhuang.mytextediter.ui.uiText
+import com.helloluckyhuang.kocoeditor.ui.Icon
+import com.helloluckyhuang.kocoeditor.ui.Muted
+import com.helloluckyhuang.kocoeditor.ui.components.*
+import com.helloluckyhuang.kocoeditor.ui.uiText
 
 internal val SettingWidth = 184.dp
 internal val SettingFieldSize = Modifier.width(SettingWidth).height(30.dp)
@@ -114,7 +114,7 @@ internal fun SettingDropdown(value: String, values: List<String>,
         if (input != null) {
             Row(SettingFieldSize, verticalAlignment = Alignment.CenterVertically) {
                 Field(input, Modifier.weight(1f).fillMaxHeight())
-                com.helloluckyhuang.mytextediter.ui.IconButton("chevron-down", "选择预设", active = open) { open = true }
+                com.helloluckyhuang.kocoeditor.ui.IconButton("chevron-down", "选择预设", active = open) { open = true }
             }
         } else Row(SettingFieldSize
             .controlSurface(tone(Color.White, 0xFF303238), outline = border)

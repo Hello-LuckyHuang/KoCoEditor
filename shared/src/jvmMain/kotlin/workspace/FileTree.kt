@@ -1,8 +1,8 @@
-package com.helloluckyhuang.mytextediter.workspace
+package com.helloluckyhuang.kocoeditor.workspace
 
 import androidx.compose.runtime.*
-import com.helloluckyhuang.mytextediter.app.loadDocument
-import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.kocoeditor.app.loadDocument
+import com.helloluckyhuang.kocoeditor.settings.Appearance
 import java.nio.file.*
 import java.nio.file.attribute.BasicFileAttributes
 import kotlin.io.path.name

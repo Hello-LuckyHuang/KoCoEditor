@@ -1,9 +1,9 @@
-package com.helloluckyhuang.mytextediter.editor
+package com.helloluckyhuang.kocoeditor.editor
 
 import androidx.compose.ui.input.key.Key
-import com.helloluckyhuang.mytextediter.language.Syntax
-import com.helloluckyhuang.mytextediter.text.TextFile
-import com.helloluckyhuang.mytextediter.ui.editor.SkiaLines
+import com.helloluckyhuang.kocoeditor.language.Syntax
+import com.helloluckyhuang.kocoeditor.text.TextFile
+import com.helloluckyhuang.kocoeditor.ui.editor.SkiaLines
 import kotlinx.coroutines.*
 import org.jetbrains.skia.Surface
 import java.nio.file.Files

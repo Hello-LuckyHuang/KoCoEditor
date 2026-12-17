@@ -1,6 +1,6 @@
-package com.helloluckyhuang.mytextediter.terminal
+package com.helloluckyhuang.kocoeditor.terminal
 
-import com.helloluckyhuang.mytextediter.settings.EditorSettings
+import com.helloluckyhuang.kocoeditor.settings.EditorSettings
 import java.nio.file.Files
 import java.nio.file.Path
 

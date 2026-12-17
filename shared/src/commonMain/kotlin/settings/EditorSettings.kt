@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.settings
+package com.helloluckyhuang.kocoeditor.settings
 
 internal const val MIN_SIZE = 10
 internal const val MAX_SIZE = 36

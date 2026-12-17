@@ -1,12 +1,12 @@
-package com.helloluckyhuang.mytextediter.workspace
+package com.helloluckyhuang.kocoeditor.workspace
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.input.key.*
-import com.helloluckyhuang.mytextediter.app.*
-import com.helloluckyhuang.mytextediter.editor.Span
-import com.helloluckyhuang.mytextediter.language.lsp.LanguageSnapshot
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.text.*
+import com.helloluckyhuang.kocoeditor.app.*
+import com.helloluckyhuang.kocoeditor.editor.Span
+import com.helloluckyhuang.kocoeditor.language.lsp.LanguageSnapshot
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.text.*
 import java.nio.file.*
 import kotlinx.coroutines.*
 import org.eclipse.lsp4j.Position
@@ -65,7 +65,7 @@ internal class Workspace(
     var panel by mutableStateOf<Panel?>(null)
     var changing by mutableStateOf(false)
     val tree by lazy { FileTree(this) }
-    val terminal = com.helloluckyhuang.mytextediter.terminal.TerminalPanelState(this)
+    val terminal = com.helloluckyhuang.kocoeditor.terminal.TerminalPanelState(this)
     private var opening: Job? = null
     val blocked get() = changing || active?.busy == true || prompt != null || panel != null
 

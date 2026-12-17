@@ -1,12 +1,12 @@
-package com.helloluckyhuang.mytextediter.editor
+package com.helloluckyhuang.kocoeditor.editor
 
-import com.helloluckyhuang.mytextediter.text.Row
-import com.helloluckyhuang.mytextediter.text.TextFile
-import com.helloluckyhuang.mytextediter.text.atColumn
-import com.helloluckyhuang.mytextediter.text.column
-import com.helloluckyhuang.mytextediter.text.editorPage
-import com.helloluckyhuang.mytextediter.text.graphemeFloor
-import com.helloluckyhuang.mytextediter.text.wordPart
+import com.helloluckyhuang.kocoeditor.text.Row
+import com.helloluckyhuang.kocoeditor.text.TextFile
+import com.helloluckyhuang.kocoeditor.text.atColumn
+import com.helloluckyhuang.kocoeditor.text.column
+import com.helloluckyhuang.kocoeditor.text.editorPage
+import com.helloluckyhuang.kocoeditor.text.graphemeFloor
+import com.helloluckyhuang.kocoeditor.text.wordPart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 

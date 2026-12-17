@@ -1,18 +1,18 @@
-package com.helloluckyhuang.mytextediter.editor.analysis
+package com.helloluckyhuang.kocoeditor.editor.analysis
 
-import com.helloluckyhuang.mytextediter.language.AngleSyntax
-import com.helloluckyhuang.mytextediter.language.CLOSE
-import com.helloluckyhuang.mytextediter.language.OPEN
-import com.helloluckyhuang.mytextediter.language.Syntax
-import com.helloluckyhuang.mytextediter.language.LineColors
-import com.helloluckyhuang.mytextediter.text.FULL_ANALYSIS_LIMIT
-import com.helloluckyhuang.mytextediter.language.languageOf
-import com.helloluckyhuang.mytextediter.language.partner
-import com.helloluckyhuang.mytextediter.text.Page
-import com.helloluckyhuang.mytextediter.text.Row
-import com.helloluckyhuang.mytextediter.text.TextFile
-import com.helloluckyhuang.mytextediter.text.editorPage
-import com.helloluckyhuang.mytextediter.text.tabAdvance
+import com.helloluckyhuang.kocoeditor.language.AngleSyntax
+import com.helloluckyhuang.kocoeditor.language.CLOSE
+import com.helloluckyhuang.kocoeditor.language.OPEN
+import com.helloluckyhuang.kocoeditor.language.Syntax
+import com.helloluckyhuang.kocoeditor.language.LineColors
+import com.helloluckyhuang.kocoeditor.text.FULL_ANALYSIS_LIMIT
+import com.helloluckyhuang.kocoeditor.language.languageOf
+import com.helloluckyhuang.kocoeditor.language.partner
+import com.helloluckyhuang.kocoeditor.text.Page
+import com.helloluckyhuang.kocoeditor.text.Row
+import com.helloluckyhuang.kocoeditor.text.TextFile
+import com.helloluckyhuang.kocoeditor.text.editorPage
+import com.helloluckyhuang.kocoeditor.text.tabAdvance
 
 internal data class Block(
     val header: Long, val body: Long, val end: Long, val hidden: Int, val title: String,

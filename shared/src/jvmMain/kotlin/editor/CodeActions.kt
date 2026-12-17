@@ -1,12 +1,12 @@
-package com.helloluckyhuang.mytextediter.editor
+package com.helloluckyhuang.kocoeditor.editor
 
-import com.helloluckyhuang.mytextediter.language.CLOSE
-import com.helloluckyhuang.mytextediter.language.escapedAt
-import com.helloluckyhuang.mytextediter.language.partner
-import com.helloluckyhuang.mytextediter.language.quoteEnd
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.text.atColumn
-import com.helloluckyhuang.mytextediter.text.column
+import com.helloluckyhuang.kocoeditor.language.CLOSE
+import com.helloluckyhuang.kocoeditor.language.escapedAt
+import com.helloluckyhuang.kocoeditor.language.partner
+import com.helloluckyhuang.kocoeditor.language.quoteEnd
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.text.atColumn
+import com.helloluckyhuang.kocoeditor.text.column
 
 private const val chineseOpen = "（【《「『〈〔"
 internal const val chineseClose = "）】》」』〉〕"

@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.terminal
+package com.helloluckyhuang.kocoeditor.terminal
 
 import androidx.compose.runtime.*
 import com.jediterm.core.util.TermSize
@@ -56,7 +56,7 @@ internal class Screen(val lines: List<TerminalLine>, val x: Int, val y: Int, val
 internal class TerminalSession(val id: Int, val shell: Shell, val directory: Path,
     val project: Path? = null, private val profile: TerminalProfile = TerminalProfile(shell),
     val restored: List<String>? = null, val label: String = profile.label
-) : TerminalDisplay, TerminalOutputStream, com.helloluckyhuang.mytextediter.workspace.DockTab {
+) : TerminalDisplay, TerminalOutputStream, com.helloluckyhuang.kocoeditor.workspace.DockTab {
     val name get() = "$label $id" + if (restored != null) " · 上次输出" else ""
     val running get() = process?.isAlive == true
     var programCursor by mutableStateOf<CursorShape?>(null)

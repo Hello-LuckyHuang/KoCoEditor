@@ -1,33 +1,33 @@
-package com.helloluckyhuang.mytextediter.app
+package com.helloluckyhuang.kocoeditor.app
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.input.key.*
-import com.helloluckyhuang.mytextediter.editor.DocumentState
-import com.helloluckyhuang.mytextediter.editor.LineAction
-import com.helloluckyhuang.mytextediter.editor.lines
-import com.helloluckyhuang.mytextediter.editor.selectOccurrences
-import com.helloluckyhuang.mytextediter.editor.Span
-import com.helloluckyhuang.mytextediter.editor.transform
-import com.helloluckyhuang.mytextediter.editor.Transform
-import com.helloluckyhuang.mytextediter.language.lsp.Feature
-import com.helloluckyhuang.mytextediter.language.lsp.LanguageServers
-import com.helloluckyhuang.mytextediter.language.lsp.LanguageSnapshot
-import com.helloluckyhuang.mytextediter.search.scan
-import com.helloluckyhuang.mytextediter.search.SearchAction
-import com.helloluckyhuang.mytextediter.search.SearchOptions
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.settings.MAX_SIZE
-import com.helloluckyhuang.mytextediter.settings.MIN_SIZE
-import com.helloluckyhuang.mytextediter.text.atColumn
-import com.helloluckyhuang.mytextediter.text.beforeSave
-import com.helloluckyhuang.mytextediter.text.column
-import com.helloluckyhuang.mytextediter.text.editorPage
-import com.helloluckyhuang.mytextediter.text.FULL_ANALYSIS_LIMIT
-import com.helloluckyhuang.mytextediter.text.Page
-import com.helloluckyhuang.mytextediter.text.saveOptions
-import com.helloluckyhuang.mytextediter.text.TextFile
-import com.helloluckyhuang.mytextediter.workspace.Workspace
+import com.helloluckyhuang.kocoeditor.editor.DocumentState
+import com.helloluckyhuang.kocoeditor.editor.LineAction
+import com.helloluckyhuang.kocoeditor.editor.lines
+import com.helloluckyhuang.kocoeditor.editor.selectOccurrences
+import com.helloluckyhuang.kocoeditor.editor.Span
+import com.helloluckyhuang.kocoeditor.editor.transform
+import com.helloluckyhuang.kocoeditor.editor.Transform
+import com.helloluckyhuang.kocoeditor.language.lsp.Feature
+import com.helloluckyhuang.kocoeditor.language.lsp.LanguageServers
+import com.helloluckyhuang.kocoeditor.language.lsp.LanguageSnapshot
+import com.helloluckyhuang.kocoeditor.search.scan
+import com.helloluckyhuang.kocoeditor.search.SearchAction
+import com.helloluckyhuang.kocoeditor.search.SearchOptions
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.settings.MAX_SIZE
+import com.helloluckyhuang.kocoeditor.settings.MIN_SIZE
+import com.helloluckyhuang.kocoeditor.text.atColumn
+import com.helloluckyhuang.kocoeditor.text.beforeSave
+import com.helloluckyhuang.kocoeditor.text.column
+import com.helloluckyhuang.kocoeditor.text.editorPage
+import com.helloluckyhuang.kocoeditor.text.FULL_ANALYSIS_LIMIT
+import com.helloluckyhuang.kocoeditor.text.Page
+import com.helloluckyhuang.kocoeditor.text.saveOptions
+import com.helloluckyhuang.kocoeditor.text.TextFile
+import com.helloluckyhuang.kocoeditor.workspace.Workspace
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.coroutines.*
@@ -36,7 +36,7 @@ import org.eclipse.lsp4j.Position
 internal data class Loaded(val file: TextFile, val page: Page, val caret: Long, val error: String? = null,
     val transfer: WindowCopy? = null)
 internal data class WindowCopy(val dirty: Boolean, val name: String?, val eol: String, val originalEol: String,
-    val encoding: com.helloluckyhuang.mytextediter.text.Encoding, val language: String?, val readOnly: Boolean,
+    val encoding: com.helloluckyhuang.kocoeditor.text.Encoding, val language: String?, val readOnly: Boolean,
     val indent: String, val external: Boolean, val pinned: Boolean)
 internal fun loadDocument(path: Path?, at: Long = 0, cursor: Long? = null): Loaded {
     val file = if (path == null) TextFile.empty() else TextFile.open(path)
@@ -58,7 +58,7 @@ internal sealed interface Prompt {
 
 internal class Editor(
     private val scope: CoroutineScope, initial: Loaded, val workspace: Workspace
-) : com.helloluckyhuang.mytextediter.workspace.DockTab {
+) : com.helloluckyhuang.kocoeditor.workspace.DockTab {
     var request: Job? = null
     var virtualName: String? = null
     var preview by mutableStateOf(false)

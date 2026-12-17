@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.terminal
+package com.helloluckyhuang.kocoeditor.terminal
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
@@ -22,21 +22,21 @@ import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
-import com.helloluckyhuang.mytextediter.ui.*
+import com.helloluckyhuang.kocoeditor.ui.*
 import com.jediterm.terminal.TextStyle
 import com.jediterm.terminal.model.CharBuffer
 import com.jediterm.terminal.model.TerminalLine
-import com.helloluckyhuang.mytextediter.workspace.*
-import com.helloluckyhuang.mytextediter.app.loadDocument
-import com.helloluckyhuang.mytextediter.editor.LineMetrics
-import com.helloluckyhuang.mytextediter.text.Row
+import com.helloluckyhuang.kocoeditor.workspace.*
+import com.helloluckyhuang.kocoeditor.app.loadDocument
+import com.helloluckyhuang.kocoeditor.editor.LineMetrics
+import com.helloluckyhuang.kocoeditor.text.Row
 import kotlinx.coroutines.*
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.*
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.settings.EditorSettings
-import com.helloluckyhuang.mytextediter.app.Prompt
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.settings.EditorSettings
+import com.helloluckyhuang.kocoeditor.app.Prompt
 import com.jediterm.terminal.CursorShape
 
 class TerminalSessionTest {

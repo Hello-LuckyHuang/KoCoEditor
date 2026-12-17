@@ -1,7 +1,7 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
-import com.helloluckyhuang.mytextediter.app.Editor
-import com.helloluckyhuang.mytextediter.workspace.*
+import com.helloluckyhuang.kocoeditor.app.Editor
+import com.helloluckyhuang.kocoeditor.workspace.*
 
 internal fun MenuBuilder.splitCommands(group: EditorGroup, tab: Editor) {
     for (dir in Direction.entries) {

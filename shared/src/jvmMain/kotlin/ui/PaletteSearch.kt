@@ -1,10 +1,10 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.runtime.*
-import com.helloluckyhuang.mytextediter.app.PaletteMode
-import com.helloluckyhuang.mytextediter.search.SearchOptions
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.workspace.*
+import com.helloluckyhuang.kocoeditor.app.PaletteMode
+import com.helloluckyhuang.kocoeditor.search.SearchOptions
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.workspace.*
 import java.nio.file.Path
 import kotlinx.coroutines.*
 

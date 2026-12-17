@@ -1,9 +1,9 @@
-package com.helloluckyhuang.mytextediter.workspace
+package com.helloluckyhuang.kocoeditor.workspace
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Rect
-import com.helloluckyhuang.mytextediter.app.Editor
-import com.helloluckyhuang.mytextediter.terminal.TerminalSession
+import com.helloluckyhuang.kocoeditor.app.Editor
+import com.helloluckyhuang.kocoeditor.terminal.TerminalSession
 import kotlin.math.abs
 
 private const val MAX_PANES = 4

@@ -1,13 +1,13 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
-import com.helloluckyhuang.mytextediter.app.*
-import com.helloluckyhuang.mytextediter.app.sendRequest
-import com.helloluckyhuang.mytextediter.editor.*
-import com.helloluckyhuang.mytextediter.editor.analysis.FoldKind
-import com.helloluckyhuang.mytextediter.language.lsp.Feature
-import com.helloluckyhuang.mytextediter.settings.Appearance
-import com.helloluckyhuang.mytextediter.settings.EditorSettings
-import com.helloluckyhuang.mytextediter.workspace.*
+import com.helloluckyhuang.kocoeditor.app.*
+import com.helloluckyhuang.kocoeditor.app.sendRequest
+import com.helloluckyhuang.kocoeditor.editor.*
+import com.helloluckyhuang.kocoeditor.editor.analysis.FoldKind
+import com.helloluckyhuang.kocoeditor.language.lsp.Feature
+import com.helloluckyhuang.kocoeditor.settings.Appearance
+import com.helloluckyhuang.kocoeditor.settings.EditorSettings
+import com.helloluckyhuang.kocoeditor.workspace.*
 import java.nio.file.Path
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -198,9 +198,9 @@ internal fun menuItems(ws: Workspace, menu: MainMenu): List<MenuItem> = MenuBuil
         MainMenu.Terminal -> {
             item("切换终端", "Ctrl+`", checked = ws.terminal.visible, action = ws.terminal::toggle)
             item("新建终端", "Ctrl+Shift+`") { ws.terminal.open() }
-            item("新建 PowerShell 终端") { ws.terminal.open(shell = com.helloluckyhuang.mytextediter.terminal.Shell.PowerShell) }
-            item("新建 CMD 终端") { ws.terminal.open(shell = com.helloluckyhuang.mytextediter.terminal.Shell.Cmd) }
-            item("新建 Git Bash 终端") { ws.terminal.open(shell = com.helloluckyhuang.mytextediter.terminal.Shell.GitBash) }
+            item("新建 PowerShell 终端") { ws.terminal.open(shell = com.helloluckyhuang.kocoeditor.terminal.Shell.PowerShell) }
+            item("新建 CMD 终端") { ws.terminal.open(shell = com.helloluckyhuang.kocoeditor.terminal.Shell.Cmd) }
+            item("新建 Git Bash 终端") { ws.terminal.open(shell = com.helloluckyhuang.kocoeditor.terminal.Shell.GitBash) }
             item("在当前文件目录打开终端", enabled = path != null) { ws.terminal.open(path?.parent) }
             section()
             item("结束当前终端", enabled = ws.terminal.current != null) { ws.terminal.current?.let(ws.terminal::kill) }

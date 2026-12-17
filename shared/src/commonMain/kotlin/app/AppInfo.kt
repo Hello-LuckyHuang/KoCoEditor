@@ -1,3 +1,3 @@
-package com.helloluckyhuang.mytextediter.app
+package com.helloluckyhuang.kocoeditor.app
 
-internal const val NAME = "MyTextEditer"
+internal const val NAME = "KoCoEditor"

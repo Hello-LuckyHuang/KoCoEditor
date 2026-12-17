@@ -1,7 +1,7 @@
-package com.helloluckyhuang.mytextediter.editor.analysis
+package com.helloluckyhuang.kocoeditor.editor.analysis
 
-import com.helloluckyhuang.mytextediter.language.LineColors
-import com.helloluckyhuang.mytextediter.language.Syntax
+import com.helloluckyhuang.kocoeditor.language.LineColors
+import com.helloluckyhuang.kocoeditor.language.Syntax
 
 internal enum class FoldKind { Code, Comment, Imports, Region, StringLiteral, Heading, Indent }
 internal class FoldLine(val number: Int, val start: Long, val end: Long, val indent: Int, val title: String)

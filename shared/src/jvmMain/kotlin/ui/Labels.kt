@@ -1,6 +1,6 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
-import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.kocoeditor.settings.Appearance
 import java.util.Locale
 
 internal fun uiText(text: String): String {

@@ -1,4 +1,4 @@
-package com.helloluckyhuang.mytextediter.workspace
+package com.helloluckyhuang.kocoeditor.workspace
 
 import java.nio.file.Files
 import java.util.Properties

@@ -1,6 +1,6 @@
-package com.helloluckyhuang.mytextediter.text
+package com.helloluckyhuang.kocoeditor.text
 
-import com.helloluckyhuang.mytextediter.settings.Appearance
+import com.helloluckyhuang.kocoeditor.settings.Appearance
 
 internal val TAB_SIZE get() = Appearance.current.tabSize.toIntOrNull()?.coerceIn(1, 16) ?: 4
 internal fun tabAdvance(column: Int) = TAB_SIZE - column % TAB_SIZE

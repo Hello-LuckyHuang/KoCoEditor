@@ -1,7 +1,7 @@
-package com.helloluckyhuang.mytextediter.ui
+package com.helloluckyhuang.kocoeditor.ui
 
 import androidx.compose.ui.input.key.*
-import com.helloluckyhuang.mytextediter.workspace.Workspace
+import com.helloluckyhuang.kocoeditor.workspace.Workspace
 
 // Observe at window level so this also works on the empty page and in the tree.
 // Only two short, unmodified press/release pairs count. Never consume Shift down.

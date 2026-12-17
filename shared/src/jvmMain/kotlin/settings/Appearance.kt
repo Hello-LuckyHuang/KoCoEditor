@@ -1,8 +1,8 @@
-package com.helloluckyhuang.mytextediter.settings
+package com.helloluckyhuang.kocoeditor.settings
 
 import androidx.compose.runtime.*
-import com.helloluckyhuang.mytextediter.app.NAME
-import com.helloluckyhuang.mytextediter.text.atomicWrite
+import com.helloluckyhuang.kocoeditor.app.NAME
+import com.helloluckyhuang.kocoeditor.text.atomicWrite
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files
